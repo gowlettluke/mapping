@@ -4,6 +4,7 @@ import {safeImageUrl} from './camera-images.js';
 import {maskContains} from './raster.js';
 import {isBomGraphUrl} from './graph-export.js';
 import {loadGaugeFlowReference,orderGaugesByFlow} from './gauge-flow.js';
+import {loadGaugeGraphLinks,addGaugeGraphLinks} from './gauge-graph-links.js';
 
 const key=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'');
 const names={
@@ -45,12 +46,17 @@ function expand(template,properties){
   return missing?'':result.replace(/&amp;/gi,'&');
 }
 export function gaugeGraphLink(properties,popupInfo={},fields=[]){
-  const direct=pick(valuesFor(properties,fields),'graph'),candidates=direct?[direct]:[];
+  const values=valuesFor(properties,fields),candidates=names.graph.map(name=>values.get(name)).filter(value=>value!==undefined&&value!==null);
   const media=[...(popupInfo.mediaInfos||[]),...(popupInfo.popupElements||popupInfo.content||[]).flatMap(element=>element.mediaInfos||[])];
   for(const item of media)if(item.type==='image')candidates.push(item.value?.sourceURL||item.value?.sourceUrl);
   const html=[popupInfo.description,...(popupInfo.popupElements||popupInfo.content||[]).map(element=>element.text||element.description)].filter(s=>typeof s==='string').join(' ');
   for(const match of html.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi))candidates.push(match[1]);
-  for(const candidate of candidates){const value=safeImageUrl(expand(candidate,properties));if(value){const url=new URL(value);if(url.protocol==='http:')url.protocol='https:';return url.href;}}return '';
+  for(const candidate of candidates){
+    const expanded=clean(expand(candidate,properties)),links=[expanded];
+    for(const match of expanded.matchAll(/<(?:a|img)\b[^>]*\b(?:href|src)\s*=\s*["']([^"']+)["']/gi))links.push(match[1]);
+    for(let raw of links){if(raw.startsWith('//'))raw='https:'+raw;else if(raw.startsWith('/fwo/'))raw='https://www.bom.gov.au'+raw;
+      const value=safeImageUrl(raw);if(value){const url=new URL(value);if(url.protocol==='http:')url.protocol='https:';return url.href;}}
+  }return '';
 }
 export function normaliseGauges({collection,fields=[],popupInfo={},sourceLabel='BoM river gauges'}){
   if(collection?.type!=='FeatureCollection'||!Array.isArray(collection.features)||collection.exceededTransferLimit)throw new Error('River gauge source is incomplete or invalid.');
@@ -69,9 +75,11 @@ export function selectGauges(rows,masks){
     if(!previous||time>oldTime)byStation.set(gauge.id,gauge);
   }return [...byStation.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)).map((gauge,index)=>({...gauge,label:'G'+(index+1)}));
 }
-export async function discoverGauges(connection,masks,signal,{flowReference=loadGaugeFlowReference}={}){
-  checkAbort(signal);const source=await connection.gaugeCollection(signal);checkAbort(signal);const gauges=selectGauges(normaliseGauges(source),masks);if(!gauges.length)return gauges;
-  let reference=null;try{reference=await flowReference(signal);}catch(error){checkAbort(signal);}checkAbort(signal);return orderGaugesByFlow(gauges,reference);
+export async function discoverGauges(connection,masks,signal,{flowReference=loadGaugeFlowReference,graphReference=loadGaugeGraphLinks}={}){
+  checkAbort(signal);const source=await connection.gaugeCollection(signal);checkAbort(signal);let gauges=selectGauges(normaliseGauges(source),masks);if(!gauges.length)return gauges;
+  const [graphs,flow]=await Promise.allSettled([gauges.some(gauge=>!gauge.graphUrl)?graphReference(signal):Promise.resolve(null),flowReference(signal)]);checkAbort(signal);
+  if(graphs.status==='fulfilled'&&graphs.value)try{gauges=addGaugeGraphLinks(gauges,graphs.value);}catch(error){checkAbort(signal);}
+  return orderGaugesByFlow(gauges,flow.status==='fulfilled'?flow.value:null);
 }
 export function gaugeTiming(gauge,now=Date.now()){
   const old=(date,minutes)=>date&&now-date.getTime()>minutes*60000,future=date=>date&&date.getTime()>now+5*60000,notes=[];
@@ -83,7 +91,7 @@ export function gaugeReading(gauge){return (gauge.height===null?'Height unavaila
 export function gaugeTime(date){return date?aest(date):'Not supplied / unverified';}
 export async function retrieveGaugeGraphs(gauges,{connection,signal,onProgress=()=>{}}={}){
   let completed=0;const entries=await pooled(gauges,4,async gauge=>{checkAbort(signal);let image;
-    try{if(!gauge.graphUrl)return {gauge,graph:null,reason:'Graph link not supplied by the layer'};
+    try{if(!gauge.graphUrl)return {gauge,graph:null,reason:'Graph link unavailable'};
       try{const url=new URL(gauge.graphUrl),blob=connection?.sdk&&/(^|\.)arcgis\.com$/i.test(url.hostname)?(await connection.sdk.esriRequest(gauge.graphUrl,{responseType:'blob',authMode:'no-prompt',timeout:20000,signal})).data:await(await request(gauge.graphUrl,{signal,timeout:20000})).blob();
         checkAbort(signal);if(!blob?.size)throw new Error('Empty graph');image=await imageFromBlob(blob);
       }catch(error){checkAbort(signal);if(!connection?.graphImage||!isBomGraphUrl(gauge.graphUrl)||!['TypeError','SecurityError','NetworkError'].includes(error.name))throw error;image=await connection.graphImage(gauge.graphUrl,signal);}

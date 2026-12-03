@@ -1,0 +1,37 @@
+name: Refresh verified BoM graph links
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/refresh-gauge-graph-links.py'
+      - '.github/workflows/refresh-gauge-graphs.yml'
+permissions:
+  contents: write
+concurrency:
+  group: bom-gauge-graph-reference-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Collect published station pages and their explicit graph images
+        run: python -u scripts/refresh-gauge-graph-links.py --workers 6
+      - name: Validate the complete graph reference
+        run: node --input-type=module -e "import fs from 'node:fs'; import {validateGaugeGraphLinks} from './js/gauge-graph-links.js'; const data=validateGaugeGraphLinks(JSON.parse(fs.readFileSync('data/gauge-graph-links.json'))); console.log(data.stationCount + ' verified graph links');"
+      - name: Publish the verified link reference
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add data/gauge-graph-links.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh verified BoM gauge graph links"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
