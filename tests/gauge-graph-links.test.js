@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {addGaugeGraphLinks,validateGaugeGraphLinks} from '../js/gauge-graph-links.js';
 import {gaugeGraphLink,discoverGauges} from '../js/gauges.js';
 import {ArcGISConnection} from '../js/arcgis.js';
@@ -8,6 +9,14 @@ import {projectedBounds} from '../js/geometry.js';
 const graph='https://www.bom.gov.au/fwo/IDQ65398/IDQ65398.036169.png',page=graph.replace('.png','.plt.shtml');
 const reference=()=>({schemaVersion:1,retrievedUtc:'2026-12-03T02:00:00Z',stationCount:1,stations:[{id:'036169',graphUrl:graph,sourceUrl:page}]});
 const reading={stationId:'036169',name:'Station',height:3.14,category:'minor',observedAt:new Date('2026-12-03T02:00:00Z'),updatedAt:new Date('2026-12-03T02:05:00Z'),graphUrl:'',sourceUrl:''};
+
+test('the committed public reference validates and recovers known published station links',async()=>{
+  const data=validateGaugeGraphLinks(JSON.parse(await readFile(new URL('../data/gauge-graph-links.json',import.meta.url),'utf8')));
+  assert.equal(data.bulletins.length,12);
+  assert.deepEqual(data.ambiguousStationIds,[]);
+  assert.equal(addGaugeGraphLinks([reading],data)[0].graphUrl,graph);
+  assert.equal(addGaugeGraphLinks([{...reading,stationId:'540384'}],data)[0].graphUrl,'https://www.bom.gov.au/fwo/IDQ65388/IDQ65388.540384.png');
+});
 
 test('missing layer URLs resolve by exact BoM station ID without changing observations',()=>{
   for(const stationId of ['036169',36169,'00036169']){
@@ -40,6 +49,8 @@ test('an invalid first graph field cannot mask another valid field or an explici
   assert.equal(gaugeGraphLink({URLChart:graph.replace('https:','')}),graph);
   assert.equal(gaugeGraphLink({URLChart:graph.replace('https://www.bom.gov.au','')}),graph);
   assert.equal(gaugeGraphLink({URLChart:'<a href="javascript:alert(1)">Graph</a>'}),'');
+  assert.equal(gaugeGraphLink({}, {content:`<img src="${graph}">`}),graph);
+  assert.equal(gaugeGraphLink({}, {popupElements:[],content:[{type:'media',mediaInfos:[{type:'image',value:{sourceURL:graph}}]}]}),graph);
 });
 test('an empty saved popup cannot hide the service graph template',async()=>{
   const connection=new ArcGISConnection();connection.featureItem=async()=>({url:'https://services.example/FeatureServer',fetchData:async()=>({layers:[{id:0,popupInfo:{fieldInfos:[]}}]})});

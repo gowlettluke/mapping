@@ -47,9 +47,10 @@ function expand(template,properties){
 }
 export function gaugeGraphLink(properties,popupInfo={},fields=[]){
   const values=valuesFor(properties,fields),candidates=names.graph.map(name=>values.get(name)).filter(value=>value!==undefined&&value!==null);
-  const media=[...(popupInfo.mediaInfos||[]),...(popupInfo.popupElements||popupInfo.content||[]).flatMap(element=>element.mediaInfos||[])];
+  const elements=[...(Array.isArray(popupInfo.popupElements)?popupInfo.popupElements:[]),...(Array.isArray(popupInfo.content)?popupInfo.content:[])];
+  const media=[...(popupInfo.mediaInfos||[]),...elements.flatMap(element=>element.mediaInfos||[])];
   for(const item of media)if(item.type==='image')candidates.push(item.value?.sourceURL||item.value?.sourceUrl);
-  const html=[popupInfo.description,...(popupInfo.popupElements||popupInfo.content||[]).map(element=>element.text||element.description)].filter(s=>typeof s==='string').join(' ');
+  const html=[popupInfo.description,typeof popupInfo.content==='string'?popupInfo.content:null,...elements.map(element=>element.text||element.description)].filter(s=>typeof s==='string').join(' ');
   for(const match of html.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi))candidates.push(match[1]);
   for(const candidate of candidates){
     const expanded=clean(expand(candidate,properties)),links=[expanded];

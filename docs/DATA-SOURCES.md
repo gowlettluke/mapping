@@ -137,7 +137,9 @@ are also supported):
 is not used to infer classification, including its observed `-999` value.
 
 Graph links are read from graph/image fields, popup image media or HTML image
-templates. Field substitutions preserve source station IDs, including leading
+templates. Every recognised graph field is tried, so an unusable `URLChart`
+cannot hide a valid alternative. Empty saved popup definitions do not hide
+service metadata. Field substitutions preserve source station IDs, including leading
 zeroes. Legacy HTTP image links use HTTPS on the same host. No BoM image paths,
 thresholds, history or graphs are fabricated from current readings. Popup
 Arcade expressions and native interactive charts are not evaluated into graphs;
@@ -145,6 +147,20 @@ those need a source image URL before they can be embedded. See Esri's
 [popupInfo](https://developers.arcgis.com/web-map-specification/objects/popupInfo/)
 and [image value](https://developers.arcgis.com/web-map-specification/objects/value/)
 specifications.
+
+When those sources supply no usable URL, `data/gauge-graph-links.json` provides
+an independent public BoM lookup by exact `StationNum`, ignoring leading zeroes.
+The collector follows all twelve Queensland river-height bulletins linked from
+[BoM's rain and river index](https://www.bom.gov.au/qld/flood/rain_river.shtml),
+then reads each published station plot page. It records only the matching PNG
+explicitly embedded in that page; it never constructs a graph URL from a station
+number. Different graphs for one station are excluded as ambiguous. Existing
+layer/popup URLs take priority, and a failed lookup never removes a reading.
+Each record keeps its public plot page and bulletin provenance. The reference
+timestamp describes collection of links, not the age of any observation or image.
+Run `python3 scripts/refresh-gauge-graph-links.py` to refresh it locally, or use
+the **Refresh verified BoM graph links** GitHub workflow. The workflow also runs
+when its collector changes; it requires no external relay or new credentials.
 
 Only graph export retrieves image bodies. ArcGIS-hosted images use the current
 SDK session; public image requests do not receive ArcGIS credentials. If a

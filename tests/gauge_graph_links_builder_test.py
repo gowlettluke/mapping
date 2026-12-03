@@ -9,6 +9,24 @@ spec.loader.exec_module(builder)
 
 
 class GaugeGraphLinkBuilderTests(unittest.TestCase):
+    def test_conflicting_published_products_for_one_station_are_excluded(self):
+        index = ''.join(f'<a href="/cgi-bin/wrap_fwo.pl?{product}.html">River heights</a>' for product in builder.PRODUCTS)
+        pages = ['https://www.bom.gov.au/fwo/IDQ65398/IDQ65398.036169.plt.shtml',
+                 'https://www.bom.gov.au/fwo/IDQ65388/IDQ65388.036169.plt.shtml',
+                 'https://www.bom.gov.au/fwo/IDQ65388/IDQ65388.540384.plt.shtml']
+
+        def fetch(url):
+            if url == builder.INDEX:
+                return index
+            if '/cgi-bin/' in url:
+                return ''.join(f'<a href="{page}">Plot</a>' for page in pages)
+            return f'<img src="{url.replace(".plt.shtml", ".png")}">'
+
+        data = builder.build(fetch, workers=1)
+        self.assertEqual(data['ambiguousStationIds'], ['036169'])
+        self.assertEqual([row['id'] for row in data['stations']], ['540384'])
+        self.assertEqual(len(data['stations'][0]['bulletins']), 12)
+
     def test_bulletins_are_discovered_from_the_complete_published_index(self):
         text = ''.join(f'<a href="/cgi-bin/wrap_fwo.pl?{product}.html">River heights</a>' for product in builder.PRODUCTS)
         self.assertEqual(len(builder.bulletin_links(text)), 12)
