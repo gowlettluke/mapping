@@ -149,7 +149,9 @@ export class ArcGISConnection {
         item.fetchData?item.fetchData('json',{signal}).catch(()=>{checkAbort(signal);return {};}):{}
       ]);checkAbort(signal);
       if(metadata?.error||metadata?.geometryType!=='esriGeometryPoint'||!Array.isArray(metadata.fields))throw new Error('Invalid gauge layer');
-      const layer=data?.layers?.find(layer=>Number(layer.id)===spec.layer)||data?.layers?.[spec.layer],popupInfo=layer?.popupInfo||data?.popupInfo||metadata.popupInfo||{},labels=new Map((popupInfo.fieldInfos||[]).map(field=>[field.fieldName,field.label]));
+      const layer=data?.layers?.find(layer=>Number(layer.id)===spec.layer)||data?.layers?.[spec.layer],popups=[layer?.popupInfo,data?.popupInfo,metadata.popupInfo].filter(value=>value&&typeof value==='object');
+      // An empty saved popup must not hide a graph template in layer metadata.
+      const popupInfo={fieldInfos:[...popups].reverse().flatMap(value=>value.fieldInfos||[]),mediaInfos:popups.flatMap(value=>value.mediaInfos||[]),description:popups.flatMap(value=>[value.description,typeof value.content==='string'?value.content:null]).filter(value=>typeof value==='string').join('\n'),popupElements:popups.flatMap(value=>[...(Array.isArray(value.popupElements)?value.popupElements:[]),...(Array.isArray(value.content)?value.content:[])])},labels=new Map(popupInfo.fieldInfos.map(field=>[field.fieldName,field.label]));
       return {collection,fields:metadata.fields.map(field=>({...field,alias:labels.get(field.name)||field.alias,aliases:[field.alias].filter(Boolean)})),popupInfo,sourceLabel:spec.label};
     }catch(error){checkAbort(signal);throw new Error('The river gauge layer could not be read with this ArcGIS session. Check layer access.');}
   }

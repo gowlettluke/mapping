@@ -43,7 +43,7 @@ test('actual application exports and selected-warning analysis',async t=>{
     for(const cameraPhase of ['loading','error']){reset();app.state.cameraPhase=cameraPhase;app.state.cameras=[];app.updateButtons();assert.equal(elements.get('gaugePdf').disabled,false);assert.equal(elements.get('cameraPdf').disabled,true);await app.makePdf('gauges');assert.equal(downloads.length,1);assert.equal(requests.some(url=>url.includes('cameras.example')),false);}
   });
   await t.test('missing graphs retain gauge readings and never trigger a camera fallback',async()=>{
-    reset();app.state.gauges[0].graphUrl='';await app.makePdf('gauges');assert.equal(downloads.length,1);assert.equal(requests.length,0);assert.match(documents[0].texts.join(' '),/3\.15/);assert.match(documents[0].texts.join(' '),/Graph link not supplied|Graph unavailable/);
+    reset();app.state.gauges[0].graphUrl='';await app.makePdf('gauges');assert.equal(downloads.length,1);assert.equal(requests.length,0);assert.match(documents[0].texts.join(' '),/3\.15/);assert.match(documents[0].texts.join(' '),/Graph link unavailable|Graph unavailable/);
   });
   await t.test('a camera export with no eligible photos cannot turn into a gauge document',async()=>{
     reset();app.state.profile=app.state.snapshot.profile='thunderstorm';app.restoreCameraFilter();app.state.cameras[0].capturedAt=new Date(Date.now()-2*3600000);await app.makePdf('cameras');assert.equal(downloads.length,0);assert.equal(documents.length,0);assert.match(elements.get('cameraStatus').textContent,/No camera PDF generated/);assert.equal(requests.length,0);

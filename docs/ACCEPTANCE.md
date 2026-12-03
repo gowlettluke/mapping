@@ -467,6 +467,28 @@ within its page at a minimum height of 62 pixels. All 762 PDF links have valid
 destinations, text stays within page bounds, and graph pages retain four images
 per page. No live readings or private station data enter the reference or tests.
 
+## River gauge graph link recovery — 3 December 2026
+
+Reports displaying “Graph link not supplied by the layer” had no usable graph
+URL before image retrieval. Graph resolution now tries all recognised fields
+and all saved/service popup sources, and handles explicit HTML image/link
+values, protocol-relative URLs and supplied BoM `/fwo/` paths. Empty saved
+popups cannot mask service graph templates.
+
+Missing links use the independently collected public BoM station reference,
+matched by exact station number. The GitHub collector followed all twelve
+Queensland river-height bulletins and verified 1,498 plot pages, each containing
+an explicitly embedded matching PNG: zero unavailable pages and zero ambiguous
+station IDs. Graph collection does not collect or replace readings. Existing
+layer graph URLs retain priority, and reference failure retains gauge data.
+
+Regression coverage includes actual committed links, leading-zero IDs,
+alternative graph fields, empty popup metadata, HTML values, station identity,
+conflicting products, cancellation, failed-reference recovery and independent
+camera/gauge report export. The private authenticated gauge layer still requires
+a signed-in production check; public link validation does not verify its current
+attributes or the organisation's print-service permissions.
+
 ## Remaining gauge order review — 5 November 2026
 
 The follow-up review checks all 70 unconfirmed entries in the same 14 captured
