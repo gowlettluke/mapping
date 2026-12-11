@@ -49,13 +49,14 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
       if(statewide){const groups=new Map();for(const row of unmatched){const label=/^(unknown|unmatched|unassigned|not specified|not available|n\/?a)$/i.test(clean(row.label))?'LGA not specified':'Unmatched LGA ('+row.label+')';const group=groups.get(label)||{label,count:0,estimatedCount:0};group.count+=row.count;group.estimatedCount+=row.estimatedCount||0;groups.set(label,group);}rows.push(...[...groups.values()].sort((a,b)=>sort(a.label,b.label)));}
       else caveat=countText(unassigned)+' reported without an identified Queensland LGA; excluded from the warning-area total.';
     }
-    const total=rows.reduce((sum,row)=>sum+row.count,0),estimated=rows.reduce((sum,row)=>sum+(row.estimatedCount||0),0);
+    const total=rows.reduce((sum,row)=>sum+row.count,0);
     const uncertain=Boolean(data.estimatedCustomers)&&!statewide;
-    const summary=rows.length?`${estimated&&!statewide?'Estimated total':'Total'}: ${countText(total)}.`:unassigned||uncertain?`Outage counts for ${areaLabel} are incomplete.`:`No current unplanned outages reported in ${areaLabel}.`;
+    const summary=rows.length?`${uncertain?'Estimated total':'Total'}: ${countText(total)}.`:unassigned||uncertain?`Outage counts for ${areaLabel} are incomplete.`:`No current unplanned outages reported in ${areaLabel}.`;
     const qualifications=[];
     if(data.estimatedCustomers)qualifications.push(`${countText(data.estimatedCustomers)} across the provider network have location-based council estimates; current outage customer counts are verified, but allocations may cross council boundaries.`);
     if(data.delayed)qualifications.push('Verified council allocations retained from '+data.councilAsOf+'.');
-    if(data.currentAsOf&&(data.estimatedCustomers||data.delayed))qualifications.push('Current outage source updated '+data.currentAsOf+'.');
+    if(data.locationsUnavailable)qualifications.push('Map locations unavailable; current counts are from the verified provider text feed.');
+    if(data.currentAsOf&&(data.estimatedCustomers||data.delayed||data.locationsUnavailable))qualifications.push('Current outage source updated '+data.currentAsOf+'.');
     caveat=[caveat,...qualifications].filter(Boolean).join(' ');
     if(qualifications.length)notes.push(name+': '+qualifications.join(' '));
     sections.push({heading:'Power outages - '+name,summary,rows:rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')})),caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});

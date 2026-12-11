@@ -67,9 +67,10 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
   const verified=verifiedCurrentOutages(context.outages,context.manifest,generated.getTime());
   const unavailable=['energex','ergon'].filter(code=>!verified[code]).map(code=>code==='energex'?'Energex':'Ergon');
   const outageNotices=unavailable.map(name=>name+' current outage feed could not be verified; omitted from the map (not zero outages).');
+  for(const code of ['energex','ergon'])if(verified[code]?.current.basis==='council'&&verified[code].events.some(f=>!f.geometry))outageNotices.push((code==='energex'?'Energex':'Ergon')+' outage locations unavailable; verified text-feed counts remain in the report.');
   notices.push(...outageNotices);snapshot.outageNotices=outageNotices;
   const mapOutages={type:'FeatureCollection',features:[...Object.values(verified).flatMap(value=>value?.events||[]),
-    ...(context.outages?.features||[]).filter(f=>!['au.qld.energex','au.qld.ergon'].includes(f.properties?.provider_code))]};
+    ...(Array.isArray(context.outages?.features)?context.outages.features:[]).filter(f=>f?.properties?.provider_code==='au.qld.essentialenergy')]};
   const products=composeProducts({...snapshot,outages:mapOutages});const blobs=await exportProducts(products);radar.close?.();trackingImage?.close?.();
   return {snapshot,products,blobs,notices};
 }

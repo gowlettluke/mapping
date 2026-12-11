@@ -114,3 +114,17 @@ test('uncertain council locations do not create a false clear warning-area repor
   const r=buildReport({lgas:[lga],allLgas:{features:[lga,{type:'Feature',properties:{lga:'Ipswich City'},geometry:null},{type:'Feature',properties:{lga:'Scenic Rim Regional'},geometry:null}]},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
   assert.match(r.sections[0].summary,/incomplete/);assert.doesNotMatch(r.sections[0].summary,/No current/);
 });
+
+test('verified council-only fallback remains reportable without map locations',()=>{
+  const {m,feed}=liveFixture();
+  m.provider_current_status.Energex={...m.provider_current_status.Energex,basis:'council',source_url:councilUrl};
+  m.provider_council_counts.energex={...entry([{lga_name:'Ipswich City',affected_customers:37},{lga_name:'Scenic Rim Regional',affected_customers:26}]),source_url:councilUrl,retained:false};
+  for(const f of feed.features){f.geometry=null;const p=f.properties;p.source_url=councilUrl;p.lga_assignment_source='provider';p.council_source_url=councilUrl;p.council_data_as_of_utc=stamp;p.lga_allocations=[{lga_name:p.lga_name,affected_customers:p.affected_customers}];}
+  const powerCounts=providerCouncils(m,now,feed);
+  assert.equal(powerCounts.energex.verifiedCustomers,63);
+  assert.equal(powerCounts.energex.estimatedCustomers,0);
+  const lgas=['Ipswich City','Scenic Rim Regional'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const r=buildReport({lgas,allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
+  assert.match(r.text,/Total: 63 customers/);assert.match(r.text,/Map locations unavailable/);
+  assert.doesNotMatch(r.text,/estimated council allocation/);
+});

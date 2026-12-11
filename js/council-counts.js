@@ -119,6 +119,6 @@ export function providerCouncils(manifest,now=Date.now(),feed){
     if(!rows||rows.reduce((sum,r)=>sum+r.count,0)!==current.total_customers)return [code,null];
     const estimatedCustomers=rows.reduce((sum,r)=>sum+r.estimatedCount,0);
     return [code,{rows,estimatedCustomers,verifiedCustomers:current.total_customers-estimatedCustomers,
-      delayed:Boolean(published&&entry.retained),councilAsOf:published?aest(updated):null,currentAsOf:aest(current.source_updated_utc)}];
+      delayed:Boolean(published&&entry.retained),councilAsOf:published?aest(updated):null,currentAsOf:aest(current.source_updated_utc),locationsUnavailable:current.basis==='council'}];
   }));
 }
