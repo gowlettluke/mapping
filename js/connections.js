@@ -36,22 +36,30 @@ export async function executeChecks(jobs,{signal,onUpdate=()=>{},timeout=30000}=
   const results=new Map();for(const job of jobs)onUpdate({...job,run:undefined,status:'pending',detail:'Waiting to check...'});
   await pooled(jobs,4,async job=>{
     checkAbort(signal);onUpdate({id:job.id,status:'checking',detail:'Checking connection...'});
-    let result;try{const detail=await withDeadline(job.run,signal,job.timeout||timeout);result={id:job.id,status:'ok',detail:detail||'Connected'};}
+    let result;try{const detail=await withDeadline(job.run,signal,job.timeout||timeout);result={id:job.id,status:detail?.status==='warning'?'warning':'ok',detail:typeof detail==='string'?detail:detail?.detail||'Connected'};}
     catch(error){if(signal?.aborted)throw error;result={id:job.id,status:'error',detail:errorText(error)};}
     checkAbort(signal);results.set(job.id,result);onUpdate(result);
   });return results;
 }
 async function countLayer(url,signal){const u=new URL(url.replace(/\/$/,'')+'/query');u.search=new URLSearchParams({where:'1=1',returnCountOnly:'true',f:'json'});const d=await json(u.href,{signal});if(!Number.isInteger(d.count)||d.count<0)throw new Error('Layer did not return a valid feature count');return 'Query connected';}
 function collection(d,label){if(!isCollection(d))throw new Error(label+' did not return a valid feature collection');return d;}
+export function powerConnectionStatus(code,healthy){
+  if(!healthy.geometry[code]||!healthy.councils[code])throw new Error('Current outage snapshot could not be verified');
+  const data=healthy.councils[code],details=[];
+  if(data.estimatedCustomers)details.push(data.estimatedCustomers.toLocaleString('en-AU')+' customers with estimated council allocations');
+  if(data.delayed)details.push('retained council data from '+data.councilAsOf);
+  if(data.locationsUnavailable)details.push('map locations unavailable; verified text-feed counts');
+  return details.length?{status:'warning',detail:'Current outage counts verified; '+details.join('; ')+'.'}:'Current outage map and council counts verified';
+}
 export async function checkLayerConnections(connection,{warningId,radarId,signal,onUpdate}={}){
   const src=CONFIG.publicSources;
   let powerPromise;
-  const power=()=>powerPromise??=(async()=>{const [feed,manifest]=await Promise.all([json(src.outages,{signal}),json(src.outageManifest,{signal})]);return {geometry:powerHealth(feed,manifest),councils:providerCouncils(manifest)};})();
+  const power=()=>powerPromise??=(async()=>{const [feed,manifest]=await Promise.all([json(src.outages,{signal}),json(src.outageManifest,{signal})]);const now=Date.now();return {geometry:powerHealth(feed,manifest,now),councils:providerCouncils(manifest,now,feed)};})();
   const jobs=[
     {id:'warning',timeout:115000,run:async s=>{await connection.bind('warning',warningId,s);const route=await connection.verifyRole('warning',s);return 'Registered warning layer rendered'+(route==='print'?' through organisation print service':'');}},
     {id:'radar',timeout:115000,run:async s=>{await connection.bind('radar',radarId,s);const route=await connection.verifyRole('radar',s);return 'Registered radar layer rendered'+(route==='print'?' through organisation print service':'');}},
     {id:'lgas',run:async s=>{await lgas(s);return 'Statewide LGA coverage verified';}},
-    ...['energex','ergon'].map(code=>({id:code,run:async()=>{const healthy=await power();if(!healthy.geometry[code])throw new Error('Current outage map snapshot could not be verified');if(!healthy.councils[code])throw new Error('Current council outage counts could not be verified');return 'Current outage map and council counts verified';}})),
+    ...['energex','ergon'].map(code=>({id:code,run:async()=>{return powerConnectionStatus(code,await power());}})),
     {id:'roads',run:async s=>{collection(await json(src.traffic,{signal:s}),'QLDTraffic');return 'Current events feed connected';}},
     {id:'majorRoads',run:async s=>{await majorNames(s);return 'Highway and motorway names available';}},
     {id:'locator',run:async s=>{await locator(s);return 'Coastal state shape available';}},

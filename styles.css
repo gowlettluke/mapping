@@ -122,3 +122,6 @@ footer p{margin:3px 0}
 @media(max-width:1000px){.topbar{grid-template-columns:1fr;gap:10px}.account{justify-content:flex-start}.maps{grid-template-columns:1fr}.feed-checks,.camera-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.shell{width:calc(100% - 14px);padding-top:7px}.topbar{position:static;padding:10px}.topbar h1{font-size:25px}.topbar p{font-size:12px}.panel-heading{align-items:flex-start;flex-direction:column}.panel-body{padding:10px}.panel-heading .action-row{width:100%}.panel-heading .action-row button{flex:1}.form-grid,.areas,.camera-list,.feed-checks{grid-template-columns:1fr}.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:5px}.tab{padding:7px 4px;font-size:11px}.map-caption{align-items:flex-start;flex-direction:column}.action-row{align-items:flex-start}.login-gate{margin:24px auto}.login-gate .panel-body{padding:16px}.login-gate h2{font-size:21px}}
 
+
+.feed-card[data-status=warning]{border-left:3px solid var(--amber)}
+.feed-card[data-status=warning] .badge{background:var(--amber-soft);color:var(--amber);border-color:var(--amber-border)}

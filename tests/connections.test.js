@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FEEDS,readyForMaps,executeChecks,withDeadline} from '../js/connections.js';
+import {FEEDS,readyForMaps,executeChecks,withDeadline,powerConnectionStatus} from '../js/connections.js';
 import {ArcGISConnection} from '../js/arcgis.js';
 import {registeredWmsConfig} from '../js/wms.js';
 
@@ -72,3 +72,16 @@ test('binding retains loaded sublayer hints even when the saved SDK JSON lists o
   await connection.bind('warning','private');assert.deepEqual(connection.layers.warning.config.layers.map(s=>s.name),['IDZ20006','IDZ20013','IDZ20016']);assert.equal(connection.layers.warning.config.layers[0].style,'native-style');assert.equal(connection.layers.warning.config.layers[1].legendUrl,'https://legend.example/flood.png');
 });
 
+
+test('degraded council coverage stays available in the connection panel',async()=>{
+  const healthy={geometry:{energex:true,ergon:true},councils:{energex:{estimatedCustomers:21,verifiedCustomers:8,delayed:true,councilAsOf:'11 Dec 2026, 13:30 AEST'},ergon:{estimatedCustomers:0}}};
+  const results=await executeChecks(['energex','ergon'].map(code=>({id:code,run:async()=>powerConnectionStatus(code,healthy)})));
+  assert.equal(results.get('energex').status,'warning');
+  assert.match(results.get('energex').detail,/Current outage counts verified; 21 customers with estimated council allocations/);
+  assert.match(results.get('energex').detail,/retained council data/);
+  assert.equal(results.get('ergon').status,'ok');
+  healthy.geometry.energex=false;
+  assert.throws(()=>powerConnectionStatus('energex',healthy),/could not be verified/);
+  healthy.geometry.energex=true;healthy.councils.energex={locationsUnavailable:true};
+  assert.match(powerConnectionStatus('energex',healthy).detail,/map locations unavailable/);
+});
