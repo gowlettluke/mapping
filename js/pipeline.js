@@ -4,7 +4,7 @@ import {warningCanvas,analyseCanvas,rasterIntersects} from './raster.js';
 import {lgas,loadPublic,majorNames} from './sources.js';
 import {basemap,composeProducts,exportProducts} from './renderer.js';
 import {normaliseRoads,buildReport} from './report.js';
-import {providerCouncils} from './council-counts.js';
+import {providerCouncils,verifiedCurrentOutages} from './council-counts.js';
 import {aest,checkAbort} from './utils.js';
 import {floodReference} from './flood-references.js';
 import {nativeFloodLabels,catchmentFloodLabels,mapReservations} from './flood-display.js';
@@ -62,13 +62,22 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
   const generated=new Date(),roads=normaliseRoads(context.traffic,generated.getTime());
   const snapshot={extent,active,profile,profileLabel:spec.label,generated,mask:weather.mask,scopeMasks,lgas:boundary,affected,context,background:background.canvas,warning:weather.canvas,radar,tracking:trackingImage,roads,demo:false,outageLabelMinimum,floodDisplay,floodNotice:floodSelection,
     scopeLabel:active?(floodSelection?.title||affected.slice(0,3).map(lgaName).join(' / ')+(affected.length>3?' and surrounds':'')):'No active warning detected in Queensland'};
-  const products=composeProducts({...snapshot,outages:context.outages});const blobs=await exportProducts(products);radar.close?.();trackingImage?.close?.();
+  // Keep the original paired snapshot for report validation. Only validated
+  // Energex/Ergon current events can appear on the infrastructure map.
+  const verified=verifiedCurrentOutages(context.outages,context.manifest,generated.getTime());
+  const unavailable=['energex','ergon'].filter(code=>!verified[code]).map(code=>code==='energex'?'Energex':'Ergon');
+  const outageNotices=unavailable.map(name=>name+' current outage feed could not be verified; omitted from the map (not zero outages).');
+  for(const code of ['energex','ergon'])if(verified[code]?.current.basis==='council'&&verified[code].events.some(f=>!f.geometry))outageNotices.push((code==='energex'?'Energex':'Ergon')+' outage locations unavailable; verified text-feed counts remain in the report.');
+  notices.push(...outageNotices);snapshot.outageNotices=outageNotices;
+  const mapOutages={type:'FeatureCollection',features:[...Object.values(verified).flatMap(value=>value?.events||[]),
+    ...(Array.isArray(context.outages?.features)?context.outages.features:[]).filter(f=>f?.properties?.provider_code==='au.qld.essentialenergy')]};
+  const products=composeProducts({...snapshot,outages:mapOutages});const blobs=await exportProducts(products);radar.close?.();trackingImage?.close?.();
   return {snapshot,products,blobs,notices};
 }
 export async function snapshotReport(snapshot,signal){const {context,active,affected,lgas,generated}=snapshot;
   let names=[],majorAvailable=true;
   if(snapshot.demo)names=snapshot.demoMajorNames||[];else if(snapshot.roads.some(r=>r.condition==='closed'))try{names=await majorNames(signal);}catch{majorAvailable=false;}
   checkAbort(signal);const selected=active?affected:lgas.features;
-  return buildReport({lgas:selected,allLgas:lgas,powerCounts:providerCouncils(context.manifest,generated.getTime()),roads:snapshot.roads,trafficAvailable:context.traffic?.type==='FeatureCollection',majorNames:names,majorAvailable,asAt:aest(generated),areaLabel:active?'the LGAs affected by this warning':'Queensland',statewide:!active,
+  return buildReport({lgas:selected,allLgas:lgas,powerCounts:snapshot.demo?providerCouncils(context.manifest,generated.getTime()):providerCouncils(context.manifest,generated.getTime(),context.outages??null),roads:snapshot.roads,trafficAvailable:context.traffic?.type==='FeatureCollection',majorNames:names,majorAvailable,asAt:aest(generated),areaLabel:active?'the LGAs affected by this warning':'Queensland',statewide:!active,
     scope:active?'Unplanned outages and major road closures in warning LGAs; impacts may extend beyond the warning area.':'Queensland-wide unplanned outages and major road closures; no active warning detected.'});
 }

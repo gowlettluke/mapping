@@ -1,11 +1,12 @@
 import {bounds,overlap,intersects,lgaName} from './geometry.js';
 import {clean,verifiedTime} from './utils.js';
-import {councilKey} from './council-counts.js';
+import {councilKey,verifiedCurrentOutages} from './council-counts.js';
 export const LINKS={energex:'https://www.energex.com.au/outages/outage-finder/outage-finder-map',ergon:'https://www.ergon.com.au/network/outages/outage-finder',roads:'https://qldtraffic.qld.gov.au/'};
 const sort=(a,b)=>a.localeCompare(b,'en-AU'),num=n=>n.toLocaleString('en-AU');
 export function provider(p){const s=clean(p.provider_code||p.provider_name).toLowerCase();return /(^|[.\s])energex($|\s)/.test(s)?'energex':/(^|[.\s])ergon($|\s)/.test(s)?'ergon':null;}
 export function customers(p){const v=p.affected_customers;if(p.affected_customers_known===false||String(p.affected_customers_known).toLowerCase()==='false'||!['number','string'].includes(typeof v)||clean(v)==='')return null;const n=Number(v);return Number.isSafeInteger(n)&&n>=0?n:null;}
 export function powerHealth(feed,manifest,now=Date.now()) {
+  if(manifest?.provider_current_status){const current=verifiedCurrentOutages(feed,manifest,now);return {energex:Boolean(current.energex),ergon:Boolean(current.ergon)};}
   const bad={energex:false,ergon:false},date=verifiedTime(manifest?.generated_utc),errors=manifest?.provider_fetch_errors;
   if(feed?.type!=='FeatureCollection'||!Array.isArray(feed.features)||!date||now-date>45*60000||date-now>5*60000||manifest.current_outage_records!==feed.features.length||!errors||typeof errors!=='object'||Array.isArray(errors)||feed.features.some(f=>Date.parse(f.properties?.snapshot_utc)!==+date))return bad;
   const keys=Object.keys(errors).map(k=>k.toLowerCase());return Object.fromEntries(['energex','ergon'].map(p=>[p,!keys.some(k=>k.includes(p)||!/energex|ergon|essential/.test(k))]));
@@ -38,18 +39,27 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
   const started=Date.now();let steps=0;const budget=()=>{if((++steps&1023)===0&&Date.now()-started>10000)throw new Error('Report processing exceeded ten seconds');};
   const selected=new Set(lgas.map(lgaName)),all=(allLgas.features||allLgas).map(f=>({name:lgaName(f),geometry:f.geometry,b:bounds(f.geometry)}));
   const membership=g=>all.filter(f=>selected.has(f.name)&&overlap(bounds(g),f.b)&&intersects(g,f.geometry,budget)).map(f=>f.name);
-  const sections=[],notes=[],councils=new Map(all.map(f=>[councilKey(f.name),f.name]));
+  const sections=[],notes=[],missingPower=[],councils=new Map(all.map(f=>[councilKey(f.name),f.name]));
   for(const code of ['energex','ergon']){const name=code==='energex'?'Energex':'Ergon',data=powerCounts?.[code];
-    if(!data){notes.push(name+' council outage counts could not be verified as current; its section is omitted.');continue;}
+    if(!data){const message=name+' current outage data could not be verified; its section is omitted (not zero outages).';notes.push(message);missingPower.push(message);continue;}
     const matched=[],unmatched=[];for(const row of data.rows){const label=councils.get(councilKey(row.label));if(row.count>0)(label?matched:unmatched).push({...row,label:label||row.label});}
     const rows=matched.filter(row=>selected.has(row.label)).sort((a,b)=>sort(a.label,b.label)),unassigned=unmatched.reduce((sum,row)=>sum+row.count,0);
     let caveat='';if(unassigned){
       notes.push(name+': '+countText(unassigned)+' could not be matched to a Queensland LGA ('+unmatched.map(row=>row.label).join(', ')+'). '+(statewide?'Included in the statewide total.':'Excluded from warning-area totals.'));
-      if(statewide){const groups=new Map();for(const row of unmatched){const label=/^(unknown|unmatched|unassigned|not specified|not available|n\/?a)$/i.test(clean(row.label))?'LGA not specified':'Unmatched LGA ('+row.label+')';groups.set(label,(groups.get(label)||0)+row.count);}rows.push(...[...groups].sort(([a],[b])=>sort(a,b)).map(([label,count])=>({label,count})));}
+      if(statewide){const groups=new Map();for(const row of unmatched){const label=/^(unknown|unmatched|unassigned|not specified|not available|n\/?a)$/i.test(clean(row.label))?'LGA not specified':'Unmatched LGA ('+row.label+')';const group=groups.get(label)||{label,count:0,estimatedCount:0};group.count+=row.count;group.estimatedCount+=row.estimatedCount||0;groups.set(label,group);}rows.push(...[...groups.values()].sort((a,b)=>sort(a.label,b.label)));}
       else caveat=countText(unassigned)+' reported without an identified Queensland LGA; excluded from the warning-area total.';
     }
-    const total=rows.reduce((sum,row)=>sum+row.count,0),summary=rows.length?`Total: ${countText(total)}.`:unassigned?`Outage counts for ${areaLabel} are incomplete.`:`No current unplanned outages reported in ${areaLabel}.`;
-    sections.push({heading:'Power outages - '+name,summary,rows:rows.map(row=>({label:row.label,detail:countText(row.count)})),caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
+    const total=rows.reduce((sum,row)=>sum+row.count,0);
+    const uncertain=Boolean(data.estimatedCustomers)&&!statewide;
+    const summary=rows.length?`${uncertain?'Estimated total':'Total'}: ${countText(total)}.`:unassigned||uncertain?`Outage counts for ${areaLabel} are incomplete.`:`No current unplanned outages reported in ${areaLabel}.`;
+    const qualifications=[];
+    if(data.estimatedCustomers)qualifications.push(`${countText(data.estimatedCustomers)} across the provider network have location-based council estimates; current outage customer counts are verified, but allocations may cross council boundaries.`);
+    if(data.delayed)qualifications.push('Verified council allocations retained from '+data.councilAsOf+'.');
+    if(data.locationsUnavailable)qualifications.push('Map locations unavailable; current counts are from the verified provider text feed.');
+    if(data.currentAsOf&&(data.estimatedCustomers||data.delayed||data.locationsUnavailable))qualifications.push('Current outage source updated '+data.currentAsOf+'.');
+    caveat=[caveat,...qualifications].filter(Boolean).join(' ');
+    if(qualifications.length)notes.push(name+': '+qualifications.join(' '));
+    sections.push({heading:'Power outages - '+name,summary,rows:rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')})),caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
   }
   const major=new Set(majorNames.map(roadKey)),roadGroups=new Map(),roadEvents=new Map();
   for(const r of trafficAvailable&&majorAvailable?roads:[]){if(r.condition!=='closed'||!major.has(roadKey(r.name)))continue;const id=r.id??JSON.stringify([r.geometry,r.name,r.location,r.locality]);if(roadEvents.has(id))roadEvents.get(id).geometries.push(r.geometry);else roadEvents.set(id,{...r,geometries:[r.geometry]});}
@@ -57,6 +67,7 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
   if(!trafficAvailable)notes.push('QLDTraffic was unavailable; the roads section is omitted.');else if(!majorAvailable)notes.push('Major-road classification was unavailable; the roads section is omitted.');else sections.push({heading:'Major road closures',summary:roadGroups.size?'':`No current major road closures reported in ${areaLabel}.`,rows:[...roadGroups].sort(([a],[b])=>sort(a,b)).map(([label,items])=>({label,detail:[...items].sort(sort).join('; ')})),link:LINKS.roads,linkLabel:'QLDTraffic'});
   const text=['As at '+asAt+'.',scope];
   for(const s of sections)text.push('',s.heading,...(s.summary?[s.summary]:[]),...s.rows.map(r=>'- '+r.label+': '+r.detail),...(s.caveat?[s.caveat]:[]),'Source: '+s.linkLabel+' - '+s.link);
+  if(sections.length&&missingPower.length)text.push('','Power outage coverage: '+missingPower.join(' '));
   return {text:sections.length?text.join('\n'):'',sections,notes};
 }
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

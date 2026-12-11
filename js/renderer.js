@@ -67,7 +67,7 @@ export function composeProducts(snapshot){
   const footerFor=withRadar=>flood?mapFooter(probe,snapshot,width,{radar:withRadar}):['Generated '+aest(generated),demo?'Sources: synthetic test fixtures - not operational observations.':'Sources: Bureau of Meteorology warning/radar via authenticated ArcGIS; Queensland Government boundaries; Queensland power outage feed; QLDTraffic.',demo?'Background: synthetic demo geometry.':context.basemapUnavailable?'Background: Queensland boundary context.':'Basemap: '+(context.credits?.copyrightText||CREDIT_FALLBACK)];
   const top=flood?MAP_TOP:70;
   const make=(withRadar)=>{
-    const footerLines=footerFor(withRadar).flatMap(t=>wrap(probe,t,width-32)),footerH=20+footerLines.length*16;
+    const footerLines=[...footerFor(withRadar),...(!withRadar?(snapshot.outageNotices||[]):[])].flatMap(t=>wrap(probe,t,width-32)),footerH=20+footerLines.length*16;
     const legendH=(withRadar?89:112)+floodLegend.height,c=canvas(width,top+height+legendH+footerH),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
     if(flood)drawMapHeading(ctx,snapshot,withRadar?'Warning areas and radar':'Road conditions and power outages',width);
     else{ctx.font='bold 25px Arial';ctx.fillStyle='#17222c';ctx.fillText((active?'Queensland '+CONFIG.profiles[profile].label+' Warning':'Queensland Statewide')+' + '+(withRadar?'Radar':'Infrastructure Impacts'),16,29);ctx.font='13px Arial';ctx.fillStyle='#58636c';ctx.fillText(scopeLabel||(active?'Current warning extent with regional context':'No active warning detected in Queensland'),16,53);}
