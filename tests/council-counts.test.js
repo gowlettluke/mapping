@@ -52,3 +52,65 @@ test('a zero-customer unknown council does not suppress a verified empty section
   const result=buildReport({lgas:[lga],allLgas:{features:[lga]},powerCounts:{energex:{rows:[]},ergon:{rows:[{label:'Unknown',count:0}]}},trafficAvailable:true,asAt:'Test snapshot',scope:'Warning LGAs'});
   const section=result.sections.find(s=>s.heading==='Power outages - Ergon');assert.match(section.summary,/No current unplanned outages reported/);assert.equal(section.caveat,'');assert.deepEqual(result.notes,[]);
 });
+
+const mapUrl='https://services.arcgis.com/bfVzktoY0OhzQCDj/ArcGIS/rest/services/VwEnergexOutages/FeatureServer/0';
+const ergonMap='https://services.arcgis.com/33eHbTVqo7gtiCE8/arcgis/rest/services/VwErgonOutages/FeatureServer/0';
+const councilUrl='https://www.energex.com.au/api/outages-text/v1.0.ex/';
+function liveFixture(){
+  const m=manifest(),current={status:'ok',basis:'map',source_url:mapUrl,source_updated_utc:stamp,fetched_utc:stamp,event_count:2,total_customers:63};
+  m.provider_current_status={Energex:current,Ergon:{...current,source_url:ergonMap,event_count:0,total_customers:0}};
+  m.provider_map_status={Energex:{...current,feature_count:2},Ergon:{...m.provider_current_status.Ergon,feature_count:0}};
+  m.current_outage_records=2;m.provider_fetch_errors={'Essential Energy':'403'};
+  m.provider_fetch_warnings={Energex:'Council incomplete'};
+  m.provider_council_counts.energex={...entry([{lga_name:'Ipswich City',affected_customers:37}]),status:'partial',scope:'matched_current_events',source_url:councilUrl,current_total_customers:63,unallocated_customers:26,current_event_count:2,matched_event_count:1,retained:true};
+  m.provider_council_counts.ergon.source_url='https://www.ergon.com.au/network/outages/outage-finder/outage-finder-text-view';
+  const feature=(id,count,lga,extra={})=>({type:'Feature',geometry:{type:'Point',coordinates:[151,-27]},properties:{snapshot_utc:stamp,provider_code:'au.qld.energex',outage_type:'unplanned',outage_id:id,affected_customers:count,affected_customers_known:true,source_url:mapUrl,provider_data_as_of_utc:stamp,lga_name:lga,lga_assignment_source:'geometry_fallback',...extra}});
+  const feed={type:'FeatureCollection',features:[feature('A',37,'Ipswich City',{lga_assignment_source:'provider_cache',council_source_url:councilUrl,council_data_as_of_utc:stamp,lga_allocations:[{lga_name:'Ipswich City',affected_customers:37}]}),feature('B',26,'Scenic Rim Regional')]};
+  return {m,feed};
+}
+test('orange partial council source retains verified allocations and labels only location estimates',()=>{
+  const {m,feed}=liveFixture(),result=providerCouncils(m,now,feed);
+  assert.deepEqual(result.energex.rows,[{label:'Ipswich City',count:37,estimatedCount:0},{label:'Scenic Rim Regional',count:26,estimatedCount:26}]);
+  assert.equal(result.energex.delayed,true);
+  const lgas=['Ipswich City','Scenic Rim Regional'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const report=buildReport({lgas,allLgas:{features:lgas},powerCounts:result,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
+  assert.match(report.text,/Estimated total: 63 customers/);
+  assert.match(report.text,/Ipswich City: 37 customers\n/);
+  assert.match(report.text,/Scenic Rim Regional: 26 customers \(estimated council allocation\)/);
+  assert.match(report.text,/retained from/);
+  assert.match(report.text,/current outage customer counts are verified/);
+});
+test('unavailable council feed does not hide valid current map and counts each event once',()=>{
+  const {m,feed}=liveFixture();m.provider_council_counts.energex={status:'error'};
+  const result=providerCouncils(m,now,feed).energex;
+  assert.equal(result.estimatedCustomers,63);assert.equal(result.verifiedCustomers,0);
+  assert.equal(result.rows.reduce((s,r)=>s+r.count,0),63);
+  const lgas=['Ipswich City','Scenic Rim Regional'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const report=buildReport({lgas,allLgas:{features:lgas},powerCounts:{energex:result},trafficAvailable:true,asAt:'Test',scope:'Queensland',statewide:true});
+  assert.match(report.text,/Total: 63 customers/);assert.match(report.text,/Ergon current outage data could not be verified/);
+});
+test('invalid or stale current data never turns into estimated or zero outages',()=>{
+  for(const change of [
+    ({m})=>m.provider_fetch_errors.Energex='403',
+    ({m})=>m.provider_current_status.Energex.source_updated_utc='2026-11-03T08:00:00Z',
+    ({m})=>m.provider_current_status.Energex.total_customers=64,
+    ({m})=>m.provider_map_status.Energex.feature_count=3,
+    ({feed})=>feed.features[1].properties.outage_id='A',
+    ({feed})=>feed.features[1].properties.snapshot_utc='2026-11-03T09:14:00Z',
+    ({feed})=>feed.features[1].properties.affected_customers=27
+  ]){const f=liveFixture();change(f);assert.equal(providerCouncils(f.m,now,f.feed).energex,null);}
+  const {m}=liveFixture();assert.deepEqual(providerCouncils(m,now,null),{energex:null,ergon:null});
+});
+test('inconsistent or expired council detail falls back to explicitly estimated geography',()=>{
+  for(const change of [({m})=>m.provider_council_counts.energex.rows[0].lga_name='Wrong Shire',
+    ({m})=>m.provider_council_counts.energex.fetched_utc='2026-11-03T08:40:00Z',
+    ({feed})=>feed.features[0].properties.lga_allocations[0].affected_customers=36]){
+    const f=liveFixture();change(f);assert.equal(providerCouncils(f.m,now,f.feed).energex.estimatedCustomers,63);
+  }
+});
+test('uncertain council locations do not create a false clear warning-area report',()=>{
+  const {m,feed}=liveFixture(),powerCounts=providerCouncils(m,now,feed);
+  const lga={type:'Feature',properties:{lga:'Another Shire'},geometry:null};
+  const r=buildReport({lgas:[lga],allLgas:{features:[lga,{type:'Feature',properties:{lga:'Ipswich City'},geometry:null},{type:'Feature',properties:{lga:'Scenic Rim Regional'},geometry:null}]},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
+  assert.match(r.sections[0].summary,/incomplete/);assert.doesNotMatch(r.sections[0].summary,/No current/);
+});
