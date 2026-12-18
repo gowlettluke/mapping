@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {publicCameraImageType,cameraPrintMap,renderCameraPrintImage} from '../js/camera-export.js';
+import {retrievePhotos} from '../js/cameras.js';
+import {setCanvasFactory} from '../js/utils.js';
+const url='https://cameras.qldtraffic.qld.gov.au/Gold_Coast/springbrook_pacific-north.jpg',task='https://print.example/GPServer/Export%20Web%20Map%20Task';
+const camera=(id,address=url)=>({id,name:id,url:address,capturedAt:null});
+const metadata={executionType:'esriExecutionTypeSynchronous',parameters:[{name:'Web_Map_as_JSON'},{name:'Format',choiceList:['PNG32']}]};
+function factory(width,height){const c={width,height,data:new Uint8ClampedArray(width*height*4).fill(255),toDataURL:()=> 'data:image/jpeg;base64,c3ludGhldGlj'};c.getContext=()=>({fillRect(){},drawImage(source){if(source.data)c.data.set(source.data);},getImageData:()=>({data:c.data})});return c;}
+setCanvasFactory(factory);
+function service(blank=false){const calls=[],source=factory(320,240);if(!blank)for(let i=0;i<source.data.length;i+=4){source.data[i]=10;source.data[i+1]=i%251;source.data[i+2]=20;}source.close=()=>{};return {calls,request:async(address,options)=>{calls.push({address,options});assert.equal(options.authMode,'no-prompt');if(address===task)return {data:metadata};if(address===task+'/execute')return {data:{results:[{dataType:'GPDataFile',value:{url:'https://print.example/photo.png'}}]}};assert.equal(address,'https://print.example/photo.png');return {data:source};}};}
+test('only public HTTPS QLDTraffic still images may use print fallback',()=>{
+  assert.equal(publicCameraImageType(url),'image/jpeg');assert.equal(publicCameraImageType(url.replace('.jpg','.png')),'image/png');
+  for(const bad of [url+'?token=secret',url+'#x',url.replace('https:','http:'),url.replace('qld.gov.au','qld.gov.au.evil.example'),url.replace('https://','https://user:pass@'),url.replace('.jpg','.html'),'https://private.example/camera.jpg'])assert.equal(publicCameraImageType(bad),null);
+  const {width,height,webMap}=cameraPrintMap(url,320,240),symbol=webMap.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol;
+  assert.deepEqual([width,height],[320,240]);assert.equal(symbol.url,url);assert.equal(symbol.contentType,'image/jpeg');assert.equal(symbol.width*600/72,320);
+  assert.throws(()=>cameraPrintMap(url,0,240),/dimensions/);
+});
+test('camera print exports real JPEG symbol at its original aspect ratio, rejects blank output',async()=>{
+  const s=service(),image=await renderCameraPrintImage({url,printTask:task,request:s.request,dimensions:async()=>[320,240]});assert.deepEqual([image.width,image.height],[320,240]);assert.equal(s.calls.length,3);const query=s.calls[1].options.query;assert.equal(query.Layout_Template,'MAP_ONLY');assert.equal(query.Format,'PNG32');assert.equal(JSON.parse(query.Web_Map_as_JSON).operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol.url,url);
+  const blank=service(true);await assert.rejects(renderCameraPrintImage({url,printTask:task,request:blank.request,dimensions:async()=>[320,240]}),/readable camera photograph/);
+});
+test('CORS-style failure recovers a public camera, preserves unknown time, and retains partial results',async t=>{
+  const old=globalThis.fetch,progress=[];t.after(()=>{globalThis.fetch=old;});
+  globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};const s=service();let count=0;
+  const connection={cameraImage:async(value,signal)=>{count++;return renderCameraPrintImage({url:value,signal,printTask:task,request:s.request,dimensions:async()=>[320,240]});}};
+  const result=await retrievePhotos([camera('public'),camera('private','https://private.example/image.jpg')],{connection,filter:'all',onProgress:n=>progress.push(n)});
+  assert.equal(count,1);assert.equal(result.recovered,1);assert.equal(result.unavailable,1);assert.equal(result.failures.network,1);assert.equal(result.included[0].camera.id,'public');assert.equal(result.included[0].photo.capturedAt,null);assert.equal(result.included[0].photo.width,320);assert.equal(progress.at(-1),2);
+});
+test('explicit refusal, capture-time exclusion and cancellation cannot trigger fallback',async t=>{
+  const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});let count=0;const connection={cameraImage:async()=>{count++;throw new Error('must not call');}};
+  globalThis.fetch=async()=>new Response('Forbidden',{status:403});
+  const refused=await retrievePhotos([camera('refused')],{connection,filter:'all'});assert.equal(refused.failures.source,1);
+  const excluded=await retrievePhotos([camera('unknown')],{connection,filter:'verified'});assert.equal(excluded.unverified,1);
+  const controller=new AbortController();globalThis.fetch=async()=>{controller.abort();throw new TypeError('Failed to fetch');};await assert.rejects(retrievePhotos([camera('cancelled')],{connection,filter:'all',signal:controller.signal}),{name:'AbortError'});assert.equal(count,0);
+});
+test('print failure remains an omission and direct retrieval does not call fallback',async t=>{
+  const old={fetch:globalThis.fetch,createImageBitmap:globalThis.createImageBitmap};t.after(()=>Object.assign(globalThis,old));let count=0;const connection={cameraImage:async()=>{count++;throw new Error('print failed');}};
+  globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};const failed=await retrievePhotos([camera('failed')],{connection,filter:'all'});assert.equal(failed.failures.fallback,1);assert.equal(failed.included.length,0);
+  globalThis.fetch=async()=>new Response('image');globalThis.createImageBitmap=async()=>factory(320,240);const direct=await retrievePhotos([camera('direct')],{connection,filter:'all'});assert.equal(direct.included.length,1);assert.equal(direct.recovered,0);assert.equal(count,1);
+});

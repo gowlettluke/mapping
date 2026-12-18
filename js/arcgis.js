@@ -5,6 +5,7 @@ import {registeredWmsConfig,renderRegisteredWms,renderWmsLegend,WmsError} from '
 import {CAMERA_ITEM_TYPES,arcgisItemId,distinctFeatureItems,embeddedCameraCollection,featureQueryUrl} from './portal-features.js';
 import {resolveCameraAttachments} from './camera-images.js';
 import {renderGraphPrintImage} from './graph-export.js';
+import {renderCameraPrintImage} from './camera-export.js';
 let modulesPromise;
 const itemTitle=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const gaugeSelectionKey=portal=>portal?.url?'qldMapping.gaugeItem.'+portal.url.replace(/\/$/,'').toLowerCase():null;
@@ -87,6 +88,7 @@ export class ArcGISConnection {
     try{return await withDeadline(s=>renderWmsLegend({request:this.sdk.esriRequest,config:record.config,name,allowUnlisted:configuredWmsNames.has(name),signal:s}),signal,18000);}
     catch(error){throw weatherFailure(role,'legend',error);}
   }
+  async cameraImage(url,signal){return withDeadline(s=>renderCameraPrintImage({url,request:this.sdk.esriRequest,printTask:this.portal?.helperServices?.printTask?.url,signal:s}),signal,80000);}
   async graphImage(url,signal){return withDeadline(s=>renderGraphPrintImage({url,request:this.sdk.esriRequest,printTask:this.portal?.helperServices?.printTask?.url,signal:s}),signal,80000);}
   async verifyRole(role,signal){const e=[15330000,-3300000,17160000,-1000000],spec=role==='warning'?CONFIG.profiles.thunderstorm:CONFIG.radar;
     const image=await this.render(role,e,128,160,spec.warning||spec.names,spec.titles,signal);if(!image||!image.width||!image.height)throw new Error('The '+role+' service did not return an image');image.close?.();return this.layers[role].route;

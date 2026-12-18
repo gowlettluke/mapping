@@ -1,0 +1,33 @@
+import {checkAbort} from './utils.js';
+import {graphDimensions} from './graph-export.js';
+import {renderWebMapPrintImage} from './wms.js';
+
+// Only public QLDTraffic still images, never private cameras, signed URLs,
+// arbitrary hosts, credentials, or query strings, go to the organisation print task.
+export function publicCameraImageType(raw){
+  try{
+    const url=new URL(raw);
+    if(url.protocol!=='https:'||url.hostname!=='cameras.qldtraffic.qld.gov.au'||url.username||url.password||url.port||url.search||url.hash||!/^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.(?:jpe?g|png)$/i.test(url.pathname))return null;
+    return /\.png$/i.test(url.pathname)?'image/png':'image/jpeg';
+  }catch{return null;}
+}
+export function cameraPrintMap(url,naturalWidth,naturalHeight){
+  const contentType=publicCameraImageType(url);if(!contentType)throw new Error('Unsupported public camera image URL.');
+  if(!Number.isInteger(naturalWidth)||!Number.isInteger(naturalHeight)||naturalWidth<32||naturalHeight<32||naturalWidth>10000||naturalHeight>10000)throw new Error('Camera image dimensions are unavailable.');
+  const scale=Math.min(1,1000/naturalWidth,680/naturalHeight),width=Math.round(naturalWidth*scale),height=Math.round(naturalHeight*scale),dpi=600;
+  const symbol={type:'esriPMS',url,contentType,width:width*72/dpi,height:height*72/dpi,angle:0,xoffset:0,yoffset:0};
+  return {width,height,webMap:{mapOptions:{extent:{xmin:-width/height,ymin:-1,xmax:width/height,ymax:1,spatialReference:{wkid:3857}},spatialReference:{wkid:3857},background:{color:[255,255,255,255]}},
+    operationalLayers:[{id:'public-camera-photo',opacity:1,visibility:true,featureCollection:{layers:[{layerDefinition:{name:'Public camera photograph',geometryType:'esriGeometryPoint',fields:[{name:'OBJECTID',type:'esriFieldTypeOID',alias:'OBJECTID'}],objectIdField:'OBJECTID',drawingInfo:{renderer:{type:'simple',symbol}}},featureSet:{geometryType:'esriGeometryPoint',spatialReference:{wkid:3857},features:[{geometry:{x:0,y:0,spatialReference:{wkid:3857}},attributes:{OBJECTID:1}}]}}]}}],baseMap:{baseMapLayers:[]},exportOptions:{outputSize:[width,height],dpi}}};
+}
+export async function renderCameraPrintImage({url,request,printTask,signal,dimensions=graphDimensions}){
+  checkAbort(signal);if(!publicCameraImageType(url))throw new Error('Unsupported public camera image URL.');if(!printTask)throw new Error('No organisation image export service is available.');
+  const size=await dimensions(url,signal);checkAbort(signal);
+  const {webMap,width,height}=cameraPrintMap(url,...size),image=await renderWebMapPrintImage({request,printTask,webMap,width,height,signal});
+  // Reject blank print output, but do not impose a brightness threshold on
+  // night-time cameras or infer that an upstream placeholder is unavailable.
+  const pixels=image.getContext('2d',{willReadFrequently:true}).getImageData(0,0,width,height).data;
+  let first=null,varied=false,visible=0;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;if(pixels[i+3]<32)continue;visible++;const rgb=[pixels[i],pixels[i+1],pixels[i+2]];if(!first)first=rgb;else if(Math.max(...rgb.map((v,j)=>Math.abs(v-first[j])))>3)varied=true;}
+  if(visible<width*height/4||!varied)throw new Error('The image export did not contain a readable camera photograph.');
+  checkAbort(signal);return image;
+}

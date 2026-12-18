@@ -3,6 +3,7 @@ import {json,request,imageFromBlob,canvas,clean,verifiedTime,checkAbort,pooled,e
 import {queryArcgis} from './sources.js';
 import {maskContains} from './raster.js';
 import {safeImageUrl,cameraImageLinks} from './camera-images.js';
+import {publicCameraImageType} from './camera-export.js';
 const captureKeys=new Set(['imagecapturedat','imagecapturetime','photocapturedat','photocapturetime','phototakenat','imageexifdatetimeoriginal']);
 export function captureTime(props){for(const [key,value] of Object.entries(props||{}))if(captureKeys.has(key.toLowerCase().replace(/[^a-z0-9]/g,'')))return verifiedTime(value);return null;}
 export const safeUrl=safeImageUrl;
@@ -46,15 +47,29 @@ export function filterCameraPhotos(cameras,{filter,profile='thunderstorm',now=Da
 export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter}={}){
   checkAbort(signal);const selected=normalisePhotoFilter(filter,profile);
   let completed=0;const results=await pooled(cameras,4,async camera=>{checkAbort(signal);const eligibility=photoEligibility(camera,now,selected);if(!eligibility.included){onProgress(++completed,cameras.length);return {camera,excluded:eligibility.reason};}
-    try{let blob;const url=new URL(camera.url);if(connection?.sdk&&/(^|\.)arcgis\.com$/i.test(url.hostname))blob=(await connection.sdk.esriRequest(camera.url,{responseType:'blob',timeout:20000,signal})).data;
-      else blob=await(await request(camera.url,{signal,timeout:20000})).blob();checkAbort(signal);
-      if(!blob?.size)throw new Error('Empty photograph');const image=await imageFromBlob(blob);if(!(image.width>0&&image.height>0))throw new Error('Photograph could not be decoded');
-      const scale=Math.min(1,1000/image.width,680/image.height),c=canvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale))),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);image.close?.();
-      return {camera,photo:{data:c.toDataURL('image/jpeg',.80),width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
-    }catch(error){if(signal?.aborted)throw error;return {camera,excluded:'unavailable'};}
-    finally{onProgress(++completed,cameras.length);}
+    let image,route='direct',failure='invalid';
+    try{
+      let blob;
+      try{
+        const url=new URL(camera.url);if(connection?.sdk&&/(^|\.)arcgis\.com$/i.test(url.hostname))blob=(await connection.sdk.esriRequest(camera.url,{responseType:'blob',authMode:'no-prompt',timeout:20000,signal})).data;
+        else blob=await(await request(camera.url,{signal,timeout:20000})).blob();
+      }catch(error){
+        checkAbort(signal);
+        failure=error.name==='AbortError'||error.name==='TimeoutError'?'timeout':['TypeError','SecurityError','NetworkError'].includes(error.name)?'network':'source';
+        // Do not retry an explicit HTTP refusal, timeout or arbitrary/private URL through a print service.
+        if(failure!=='network'||!connection?.cameraImage||!publicCameraImageType(camera.url))throw error;
+        failure='fallback';image=await connection.cameraImage(camera.url,signal);route='print';
+      }
+      checkAbort(signal);failure='invalid';
+      if(route==='direct'){if(!blob?.size)throw new Error('Empty photograph');image=await imageFromBlob(blob);}
+      if(!(image?.width>0&&image?.height>0))throw new Error('Photograph could not be decoded');
+      const scale=Math.min(1,1000/image.width,680/image.height),c=canvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale))),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);
+      const data=c.toDataURL('image/jpeg',.80);checkAbort(signal);
+      return {camera,route,photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
+    }catch(error){checkAbort(signal);return {camera,excluded:'unavailable',failure};}
+    finally{image?.close?.();onProgress(++completed,cameras.length);}
   });
-  return {included:results.filter(r=>r.photo),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,filter:selected};
+  return {included:results.filter(r=>r.photo),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,recovered:results.filter(r=>r.route==='print'&&r.photo).length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};
 }
 export function markerPositions(points,width,height,spacing=28){const placed=[];for(const [ax,ay] of points){let picked=null;
   for(let attempt=0;attempt<4000;attempt++){const angle=attempt*2.39996323,r=attempt?spacing*.6*Math.sqrt(attempt):0,x=Math.max(16,Math.min(width-16,ax+Math.cos(angle)*r)),y=Math.max(16,Math.min(height-16,ay+Math.sin(angle)*r));if(!placed.some(p=>Math.hypot(p[0]-x,p[1]-y)<spacing)){picked=[x,y];break;}}
