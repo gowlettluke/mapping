@@ -1,6 +1,6 @@
 import {CONFIG} from '../config.js';
 import {projectedBounds,geographicBounds,fitExtent,contains,lgaName,path,transform} from './geometry.js';
-import {warningCanvas,analyseCanvas,rasterIntersects} from './raster.js';
+import {warningCanvas,clipWarningCanvas,analyseCanvas,labelWarningAreas,rasterIntersects} from './raster.js';
 import {lgas,loadPublic,majorNames} from './sources.js';
 import {basemap,composeProducts,exportProducts} from './renderer.js';
 import {normaliseRoads,buildReport} from './report.js';
@@ -12,7 +12,34 @@ import {withDeadline} from './connections.js';
 import {scopeFloodWeather} from './flood-scope.js';
 import {currentFloodNotices,loadFloodNotices} from './flood-notices.js';
 export function warningLgas(collection,masks){return collection.features.filter(f=>masks.some(m=>rasterIntersects(m,f.geometry)));}
-async function scan(connection,names,titles,extent,boundary,width,height,signal){const im=await connection.render('warning',extent,width,height,names,titles,signal),c=warningCanvas(im,width,height,extent,boundary);im.close?.();return {...analyseCanvas(c,extent),canvas:c};}
+// The combined list and per-area lists use exactly the same covered LGA pixels.
+export function stormLgaCoverage(collection, mask, sourceMask) {
+  // Clipping may round an antialiased edge pixel across the visibility threshold.
+  for (let i = 0; i < mask.visible.length; i++) {
+    if (mask.visible[i]) sourceMask.visible[i] = 1;
+  }
+  const labels = labelWarningAreas(sourceMask, mask), groups = new Map();
+  const affected = collection.features.filter(feature => {
+    const ids = new Set();
+    const matched = rasterIntersects(mask, feature.geometry, cell => ids.add(labels[cell]));
+    for (const id of ids) {
+      if (!groups.has(id)) groups.set(id, new Set());
+      groups.get(id).add(lgaName(feature));
+    }
+    return matched;
+  });
+  const areas = [...groups.keys()].sort((a, b) => a - b)
+    .map(id => [...groups.get(id)].sort((a, b) => a.localeCompare(b, 'en-AU')));
+  return {affected, areas};
+}
+async function scan(connection,names,titles,extent,boundary,width,height,signal,keepSourceMask=false){
+  const image=await connection.render('warning',extent,width,height,names,titles,signal);
+  const c=warningCanvas(image,width,height,extent);
+  image.close?.();
+  const sourceMask=keepSourceMask ? analyseCanvas(c,extent).mask : null;
+  clipWarningCanvas(c,extent,boundary);
+  return {...analyseCanvas(c,extent),canvas:c,sourceMask};
+}
 export async function scanFloods(connection,signal,onProgress=()=>{}){
   onProgress('Loading current BoM flood warnings and watches...');return currentFloodNotices(signal);
 }
@@ -31,7 +58,7 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
   onProgress('Loading shared infrastructure data and map background...');const [{data:context,notices},background]=await Promise.all([loadPublic(geographicBounds(extent),signal,{cartography:Boolean(floodSelection),riverScope:[floodSelection?.title,...(floodSelection?.catchmentNames||[])].join(' ')}),basemap(extent,width,height,signal)]);checkAbort(signal);
   if(background.failed){notices.push(background.failed+' of '+background.total+' background tiles were unavailable.');if(background.failed===background.total){context.basemapUnavailable=true;const ctx=background.canvas.getContext('2d'),p=transform(extent,width,height);ctx.fillStyle='#f2eee5';for(const f of boundary.features){ctx.beginPath();path(ctx,f.geometry,p);ctx.fill('evenodd');}}}
   onProgress('Rendering the same warning snapshot for both JPEG maps...');let [weather,radar]=await Promise.all([
-    scan(connection,floodSelection?.names||spec.warning,floodSelection?.titles||spec.titles,extent,boundary,width,height,signal),connection.render('radar',extent,width,height,CONFIG.radar.names,CONFIG.radar.titles,signal)
+    scan(connection,floodSelection?.names||spec.warning,floodSelection?.titles||spec.titles,extent,boundary,width,height,signal,active&&profile!=='flooding'),connection.render('radar',extent,width,height,CONFIG.radar.names,CONFIG.radar.titles,signal)
   ]);
   if(profile!=='flooding'&&weather.active!==active)throw new Error('The warning changed during generation. Generate maps again.');
   if(profile==='flooding'&&!floodSelection&&weather.active)throw new Error('The BoM notice list and flood map are updating. Refresh warnings and try again.');
@@ -58,9 +85,10 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
     floodDisplay={kind,labels:labels.image,labelBoxes:labels.boxes,labelMode:labels.mode,legend};
   }
   let trackingImage=null;if(tracking&&active&&spec.tracking.length){try{trackingImage=await connection.render('warning',extent,width,height,spec.tracking,[],signal);}catch{notices.push('Storm tracking was unavailable; it was omitted.');}}
-  const affected=active?warningLgas(boundary,scopeMasks):boundary.features;if(active&&!affected.length)throw new Error('No Queensland LGA intersection could be verified for this warning');
+  const coverage=weather.sourceMask ? stormLgaCoverage(boundary,weather.mask,weather.sourceMask) : null;
+  const affected=coverage?.affected ?? (active?warningLgas(boundary,scopeMasks):boundary.features);if(active&&!affected.length)throw new Error('No Queensland LGA intersection could be verified for this warning');
   const generated=new Date(),roads=normaliseRoads(context.traffic,generated.getTime());
-  const snapshot={extent,active,profile,profileLabel:spec.label,generated,mask:weather.mask,scopeMasks,lgas:boundary,affected,context,background:background.canvas,warning:weather.canvas,radar,tracking:trackingImage,roads,demo:false,outageLabelMinimum,floodDisplay,floodNotice:floodSelection,
+  const snapshot={extent,active,profile,profileLabel:spec.label,generated,mask:weather.mask,scopeMasks,lgas:boundary,affected,warningAreas:coverage?.areas,context,background:background.canvas,warning:weather.canvas,radar,tracking:trackingImage,roads,demo:false,outageLabelMinimum,floodDisplay,floodNotice:floodSelection,
     scopeLabel:active?(floodSelection?.title||affected.slice(0,3).map(lgaName).join(' / ')+(affected.length>3?' and surrounds':'')):'No active warning detected in Queensland'};
   // Keep the original paired snapshot for report validation. Only validated
   // Energex/Ergon current events can appear on the infrastructure map.

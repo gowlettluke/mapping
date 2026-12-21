@@ -128,3 +128,8 @@ footer p{margin:3px 0}
 
 .check-changes { margin: .65rem 0; padding-left: .75rem; border-left: 2px solid currentColor; }
 .check-changes p { margin: .2rem 0; }
+
+#warningAreas { margin-top: .85rem; }
+#warningAreas h4 { margin: 0; font-size: .85rem; }
+#warningAreaList { margin: .35rem 0 0; padding-left: 1.6rem; font-size: 13px; }
+#warningAreaList li + li { margin-top: .25rem; }

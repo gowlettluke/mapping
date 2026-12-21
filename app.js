@@ -20,6 +20,17 @@ const connection=new ArcGISConnection(),state={profile:'thunderstorm',ready:demo
 function save(key,value){try{localStorage.setItem('qldMapping.'+key,value);}catch{}}
 function stored(key,fallback=''){try{return localStorage.getItem('qldMapping.'+key)||fallback;}catch{return fallback;}}
 function status(text){$('generationStatus').textContent=text;}
+function showWarningAreas(areas) {
+  const panel = $('warningAreas'), list = $('warningAreaList');
+  list.replaceChildren();
+  panel.hidden = !areas?.length;
+  if (panel.hidden) return;
+  for (const names of areas) {
+    const item = document.createElement('li');
+    item.textContent = names.join(' · ');
+    list.append(item);
+  }
+}
 async function showLgaChanges(snapshot, run) {
   const check = lgaCheck(snapshot);
   if (!check) return;
@@ -65,7 +76,7 @@ function refreshCameras(){
 function reportClear(text='Generate maps to prepare report text.'){state.originalReport='';$('reportEditor').value='';$('reportEditor').disabled=true;$('reportPreview').innerHTML='';$('reportPreview').hidden=true;$('copyReport').disabled=true;$('resetReport').disabled=true;$('reportNotices').textContent='';$('reportNotices').hidden=true;$('reportStatus').textContent=text;}
 function preview(){const text=$('reportEditor').value;$('reportPreview').innerHTML=reportHtml(text,{newTab:true});$('reportPreview').hidden=!text.trim();$('copyReport').disabled=!text.trim();$('resetReport').disabled=text===state.originalReport;}
 function showReport(result){state.originalReport=result.text;$('reportEditor').value=result.text;$('reportEditor').disabled=!result.text;$('reportNotices').textContent=result.notes.join(' ');$('reportNotices').hidden=!result.notes.length;$('reportStatus').textContent=result.text?'Ready to copy or edit.':'No copyable report is available for this snapshot.';preview();}
-function invalidate(message='Generate maps for the selected warning type.') {state.version++;$('lgaChanges').hidden=true;for(const key of ['gen','extra','pdf']){state[key]?.abort();state[key]=null;}for(const url of state.urls)URL.revokeObjectURL(url);state.urls=[];state.pdfKind=null;state.snapshot=null;state.cameras=[];state.cameraPhase='idle';state.cameraNotices=[];state.gauges=[];state.gaugeMap=null;state.flowDiagrams=[];state.gaugeStatus='idle';$('gaugeList').replaceChildren();$('gaugeStatus').textContent='Generate a selected flood area to find its river gauges.';$('mapCount').textContent='Two JPEG exports';$('maps').replaceChildren();$('mapEmpty').hidden=false;$('mapEmpty').textContent=message;$('affectedLgas').textContent='Generate maps to analyse.';$('affectedDistricts').textContent='Generate maps to analyse.';$('scopeBadge').textContent='Not generated';$('cameraList').replaceChildren();$('cameraStatus').textContent='Generate a warning map to find cameras inside its footprint.';$('pdfProgress').hidden=true;$('gaugePdfProgress').hidden=true;$('dataNotices').hidden=true;reportClear();updateButtons();}
+function invalidate(message='Generate maps for the selected warning type.') {state.version++;$('warningAreas').hidden=true;$('lgaChanges').hidden=true;for(const key of ['gen','extra','pdf']){state[key]?.abort();state[key]=null;}for(const url of state.urls)URL.revokeObjectURL(url);state.urls=[];state.pdfKind=null;state.snapshot=null;state.cameras=[];state.cameraPhase='idle';state.cameraNotices=[];state.gauges=[];state.gaugeMap=null;state.flowDiagrams=[];state.gaugeStatus='idle';$('gaugeList').replaceChildren();$('gaugeStatus').textContent='Generate a selected flood area to find its river gauges.';$('mapCount').textContent='Two JPEG exports';$('maps').replaceChildren();$('mapEmpty').hidden=false;$('mapEmpty').textContent=message;$('affectedLgas').textContent='Generate maps to analyse.';$('affectedDistricts').textContent='Generate maps to analyse.';$('scopeBadge').textContent='Not generated';$('cameraList').replaceChildren();$('cameraStatus').textContent='Generate a warning map to find cameras inside its footprint.';$('pdfProgress').hidden=true;$('gaugePdfProgress').hidden=true;$('dataNotices').hidden=true;reportClear();updateButtons();}
 function addProduct(blob,title,filename){const url=URL.createObjectURL(blob);state.urls.push(url);const card=document.createElement('article');card.className='map-card';const im=document.createElement('img');im.src=url;im.alt=title;const caption=document.createElement('div');caption.className='map-caption';const name=document.createElement('span');name.textContent=title;const a=document.createElement('a');a.href=url;a.download=filename;a.textContent='Download JPEG';caption.append(name,a);card.append(im,caption);$('maps').append(card);}
 async function generate(){if(!state.ready)return;invalidate();const run=state.version,controller=new AbortController();state.gen=controller;updateButtons();reportClear('Generating report text with the new maps...');status('Preparing warning detection...');
   try{const selection=state.floods.find(f=>f.id===$('floodChoice').value)||null;
@@ -74,6 +85,7 @@ async function generate(){if(!state.ready)return;invalidate();const run=state.ve
     checkAbort(controller.signal);if(run!==state.version)return;const {snapshot,blobs,notices}=result;state.snapshot=snapshot;
     const base=(demo?'DEMO-':'')+state.profile+'-'+stamp(snapshot.generated);addProduct(blobs.radar,'Warning + Radar',base+'-radar.jpg');addProduct(blobs.infrastructure,'Warning + Infrastructure Impacts',base+'-infrastructure.jpg');$('mapEmpty').hidden=true;
     $('scopeBadge').textContent=snapshot.active?'Warning LGAs':'Statewide';$('affectedLgas').textContent=snapshot.active?snapshot.affected.map(lgaName).join(' · '):'No active warning detected in Queensland; statewide context is shown.';
+    showWarningAreas(snapshot.warningAreas);
     void showLgaChanges(snapshot, run);
     $('dataNotices').textContent=notices.join(' ');$('dataNotices').hidden=!notices.length;status((demo?'DEMO: ':'')+(snapshot.active?'Current warning maps generated':'Statewide maps generated')+' · '+aest(snapshot.generated));
     // The map links are usable before optional report/camera work begins.

@@ -5,7 +5,7 @@ import {projectedBounds,fitExtent,path,transform,pixelPoint} from './geometry.js
 import {analyseCanvas} from './raster.js';
 import {normaliseRoads} from './report.js';
 import {composeProducts,exportProducts} from './renderer.js';
-import {warningLgas} from './pipeline.js';
+import {warningLgas,stormLgaCoverage} from './pipeline.js';
 import {catchmentFloodLabels,mapReservations} from './flood-display.js';
 import {normaliseGauges,selectGauges,GAUGE_COLOURS,GAUGE_TEXT_COLOURS} from './gauges.js';
 const polygon=(w,s,e,n)=>({type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]});
@@ -17,8 +17,15 @@ export function demoSnapshot(profile='thunderstorm',{noWarning=false,tracking=fa
   const background=canvas(width,height),bg=background.getContext('2d');bg.fillStyle='#e7edf0';bg.fillRect(0,0,width,height);bg.strokeStyle='#cbd6d9';bg.lineWidth=1;
   for(let x=0;x<width;x+=80){bg.beginPath();bg.moveTo(x,0);bg.lineTo(x,height);bg.stroke();}for(let y=0;y<height;y+=80){bg.beginPath();bg.moveTo(0,y);bg.lineTo(width,y);bg.stroke();}
   const warning=canvas(width,height),ctx=warning.getContext('2d');if(!noWarning){ctx.beginPath();const [x,y]=p([151.8,-27.1]);ctx.ellipse(x,y,260,215,-.25,0,Math.PI*2);ctx.fillStyle='rgba(255,215,48,.65)';ctx.fill();ctx.strokeStyle='#a36b12';ctx.lineWidth=3;ctx.stroke();}
+  if(profile!=='flooding'&&!noWarning){
+    for(const point of [[151.3,-26.2],[152.8,-28.1]]){
+      const [x,y]=p(point);ctx.beginPath();ctx.ellipse(x,y,65,45,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
+  }
   if(profile==='flooding'&&!noWarning){ctx.save();ctx.globalCompositeOperation='source-atop';ctx.fillStyle='rgba(23,137,149,.5)';ctx.fillRect(0,0,width,height);ctx.strokeStyle='#168995';ctx.lineWidth=1;for(let x=0;x<width;x+=10){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,height);ctx.stroke();}ctx.restore();}
-  const mask=analyseCanvas(warning,extent).mask,affected=noWarning?lgas.features:warningLgas(lgas,[mask]);let floodNotice=null;
+  const mask=analyseCanvas(warning,extent).mask;
+  const coverage=!noWarning&&profile!=='flooding' ? stormLgaCoverage(lgas,mask,mask) : null;
+  const affected=coverage?.affected ?? (noWarning?lgas.features:warningLgas(lgas,[mask]));let floodNotice=null;
   if(profile==='flooding'&&!noWarning){const [cx,cy]=p([151.8,-27.1]),angle=-.25,ring=Array.from({length:81},(_,i)=>{const t=i/80*Math.PI*2,dx=260*Math.cos(t),dy=215*Math.sin(t);return pixelPoint(cx+dx*Math.cos(angle)-dy*Math.sin(angle),cy+dx*Math.sin(angle)+dy*Math.cos(angle),extent,width,height);});
     floodNotice={title:'Synthetic Example River warning',scopeGeometries:[{type:'Polygon',coordinates:[ring]}]};
     // Visible neighbouring warning; it is deliberately absent from mask and
@@ -39,7 +46,7 @@ export function demoSnapshot(profile='thunderstorm',{noWarning=false,tracking=fa
   const councilEntry=rows=>({status:'ok',scope:'all_councils',outage_type:'unplanned',fetched_utc:snapshotTime,source_updated_utc:snapshotTime,total_customers:rows.reduce((sum,row)=>sum+row.affected_customers,0),rows});
   const provider_council_counts={schema_version:1,snapshot_utc:snapshotTime,energex:councilEntry([{lga_name:'Example Inland LGA',affected_customers:120},{lga_name:'Outside Warning LGA',affected_customers:900}]),ergon:councilEntry([{lga_name:'Example Coast LGA',affected_customers:75}])};
   let floodDisplay=null;if(profile==='flooding'&&!noWarning){const [cx,cy]=p([151.8,-27.1]),neighbour=Array.from({length:61},(_,i)=>{const t=i/60*Math.PI*2;return pixelPoint(cx+440+150*Math.cos(t),cy-90+180*Math.sin(t),extent,width,height);}),names=catchmentFloodLabels(analyseCanvas(warning,extent).mask,collection([feature(floodNotice.scopeGeometries[0],{dist_name:'Selected Example River'}),feature({type:'Polygon',coordinates:[neighbour]},{dist_name:'Neighbouring warning'})]),{reserved:mapReservations(width,height,locator)}),legend=canvas(300,34),lc=legend.getContext('2d');lc.fillStyle='#a9cfbd';lc.fillRect(0,7,25,18);lc.fillStyle='#243e48';lc.font='13px Arial';lc.fillText('Synthetic flood area (demonstration)',35,21);floodDisplay={kind:'Flood Warning',labels:names.image,labelBoxes:names.boxes,labelMode:names.mode,legend};}
-  return {demo:true,extent,active:!noWarning,profile,profileLabel:CONFIG.profiles[profile].label,generated,mask,scopeMasks:noWarning?[]:[mask],affected,lgas,background,warning,radar,tracking:trackingImage,roads:normaliseRoads(traffic,generated.getTime()),context:{outages,manifest:{generated_utc:snapshotTime,current_outage_records:outages.features.length,provider_fetch_errors:{},provider_council_counts},traffic,locator,coastline:collection([]),border:collection([])},demoMajorNames:['Example Highway'],scopeLabel:'DEMO - synthetic warning and impact fixtures',outageLabelMinimum,floodDisplay,floodNotice};
+  return {demo:true,extent,active:!noWarning,profile,profileLabel:CONFIG.profiles[profile].label,generated,mask,scopeMasks:noWarning?[]:[mask],affected,warningAreas:coverage?.areas,lgas,background,warning,radar,tracking:trackingImage,roads:normaliseRoads(traffic,generated.getTime()),context:{outages,manifest:{generated_utc:snapshotTime,current_outage_records:outages.features.length,provider_fetch_errors:{},provider_council_counts},traffic,locator,coastline:collection([]),border:collection([])},demoMajorNames:['Example Highway'],scopeLabel:'DEMO - synthetic warning and impact fixtures',outageLabelMinimum,floodDisplay,floodNotice};
 }
 export async function demoProducts(profile,options){const snapshot=demoSnapshot(profile,options),products=composeProducts({...snapshot,outages:snapshot.context.outages}),blobs=await exportProducts(products);return {snapshot,products,blobs,notices:['DEMO: all warning, radar, outage, road and camera data are synthetic.']};}
 export function demoCameras(snapshot){return Array.from({length:6},(_,i)=>({id:'demo-camera-'+i,source:'demo',sourceLabel:'Synthetic test camera',name:'Example camera '+(i+1)+' - synthetic demonstration image',point:[151.6+i*.05,-27.0-i*.04],url:'https://example.invalid/synthetic-'+i+'.jpg',capturedAt:null}));}
