@@ -125,3 +125,6 @@ footer p{margin:3px 0}
 
 .feed-card[data-status=warning]{border-left:3px solid var(--amber)}
 .feed-card[data-status=warning] .badge{background:var(--amber-soft);color:var(--amber);border-color:var(--amber-border)}
+
+.check-changes { margin: .65rem 0; padding-left: .75rem; border-left: 2px solid currentColor; }
+.check-changes p { margin: .2rem 0; }
