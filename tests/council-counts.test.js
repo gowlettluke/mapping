@@ -161,3 +161,24 @@ test('routine fresh retained council data and fully covered cross-boundary outag
   const partial=buildReport({lgas:lgas.slice(0,2),allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
   assert.match(partial.text,/Total excluding cross-boundary outages: 37 customers/);assert.match(partial.text,/extends beyond warning LGAs/);assert.match(partial.notes.join(' '),/excluded from the warning-area total/);
 });
+
+test('Ergon uses polygon evidence for missing or expired official allocations without double counting',()=>{
+  const {m,feed}=liveFixture(),url='https://www.ergon.com.au/network/outages/outage-finder/outage-finder-text-view';
+  const current={...m.provider_current_status.Energex,source_url:ergonMap};
+  m.provider_current_status={Ergon:current,Energex:{...current,source_url:mapUrl,event_count:0,total_customers:0}};
+  m.provider_map_status={Ergon:{...current,feature_count:2},Energex:{...m.provider_current_status.Energex,feature_count:0}};
+  m.provider_council_counts.ergon={...m.provider_council_counts.energex,source_url:url};
+  m.provider_council_counts.energex={status:'error'};
+  for(const f of feed.features){f.geometry={type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,0]]]};f.properties.provider_code='au.qld.ergon';f.properties.source_url=ergonMap;if(f.properties.council_source_url)f.properties.council_source_url=url;}
+  feed.features[0].properties.lga_spatial={method:'polygon_intersection',lgas:['Ipswich City','Logan City']};
+  feed.features[1].properties.lga_spatial={method:'polygon_intersection',lgas:['Scenic Rim Regional']};
+  let d=providerCouncils(m,now,feed).ergon;
+  assert.equal(d.verifiedCustomers,37);assert.equal(d.spatialCustomers,26);assert.equal(d.estimatedCustomers,0);assert.deepEqual(d.crossBoundary,[]);
+  m.provider_council_counts.ergon={status:'error'};
+  d=providerCouncils(m,now,feed).ergon;
+  assert.equal(d.verifiedCustomers,0);assert.equal(d.spatialCustomers,26);assert.equal(d.estimatedCustomers,0);
+  assert.deepEqual(d.crossBoundary,[{lgas:['Ipswich City','Logan City'],count:37}]);
+  const lgas=['Ipswich City','Scenic Rim Regional','Logan City'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const report=buildReport({lgas,allLgas:{features:lgas},powerCounts:{energex:{rows:[]},ergon:d},trafficAvailable:true,asAt:'Test',scope:'Queensland',statewide:true});
+  assert.match(report.text,/Total: 63 customers/);assert.match(report.text,/Ipswich City \/ Logan City: 37 customers/);assert.deepEqual(report.notes,[]);
+});

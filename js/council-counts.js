@@ -121,7 +121,7 @@ export function providerCouncils(manifest,now=Date.now(),feed){
       const p=f.properties,n=p.affected_customers,info=p.lga_spatial;
       const names=info?.method==='polygon_intersection'&&Array.isArray(info.lgas)&&info.lgas.every(name=>typeof name==='string'&&councilKey(name))?info.lgas.map(name=>clean(name)):[];
       const keys=names.map(councilKey);
-      if(code==='energex'&&f.geometry&&names.length&&new Set(keys).size===keys.length){
+      if(f.geometry&&names.length&&new Set(keys).size===keys.length){
         if(names.length===1)spatial.push({label:names[0],count:n,spatialCount:n});
         else{const sorted=names.sort((a,b)=>councilKey(a).localeCompare(councilKey(b))),key=JSON.stringify(sorted.map(councilKey)),group=cross.get(key)||{lgas:sorted,count:0};group.count+=n;cross.set(key,group);}
       }else estimated.push({label:f.geometry&&clean(p.lga_name)?clean(p.lga_name):'Unknown',count:n,estimatedCount:n});
