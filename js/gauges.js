@@ -76,11 +76,11 @@ export function selectGauges(rows,masks){
     if(!previous||time>oldTime)byStation.set(gauge.id,gauge);
   }return [...byStation.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)).map((gauge,index)=>({...gauge,label:'G'+(index+1)}));
 }
-export async function discoverGauges(connection,masks,signal,{flowReference=loadGaugeFlowReference,graphReference=loadGaugeGraphLinks}={}){
+export async function discoverGauges(connection,masks,signal,{flowReference=loadGaugeFlowReference,graphReference=loadGaugeGraphLinks,includeFlow=true}={}){
   checkAbort(signal);const source=await connection.gaugeCollection(signal);checkAbort(signal);let gauges=selectGauges(normaliseGauges(source),masks);if(!gauges.length)return gauges;
-  const [graphs,flow]=await Promise.allSettled([gauges.some(gauge=>!gauge.graphUrl)?graphReference(signal):Promise.resolve(null),flowReference(signal)]);checkAbort(signal);
+  const [graphs,flow]=await Promise.allSettled([gauges.some(gauge=>!gauge.graphUrl)?graphReference(signal):Promise.resolve(null),includeFlow?flowReference(signal):Promise.resolve(null)]);checkAbort(signal);
   if(graphs.status==='fulfilled'&&graphs.value)try{gauges=addGaugeGraphLinks(gauges,graphs.value);}catch(error){checkAbort(signal);}
-  return orderGaugesByFlow(gauges,flow.status==='fulfilled'?flow.value:null);
+  return includeFlow?orderGaugesByFlow(gauges,flow.status==='fulfilled'?flow.value:null):gauges;
 }
 export function gaugeTiming(gauge,now=Date.now()){
   const old=(date,minutes)=>date&&now-date.getTime()>minutes*60000,future=date=>date&&date.getTime()>now+5*60000,notes=[];

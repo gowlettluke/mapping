@@ -73,6 +73,9 @@ test('reference failure affects ordering only and cancellation cannot produce a 
   const result=await discoverGauges(source,[mask],null,{flowReference:async()=>{throw new Error('Reference failed');}});assert.equal(result.length,1);assert.equal(result[0].flowOrder,'unconfirmed');
   const controller=new AbortController();await assert.rejects(discoverGauges(source,[mask],controller.signal,{flowReference:async()=>{controller.abort();throw new Error('Stopped');}}),{name:'AbortError'});
 });
+test('disabled flow discovery skips the reference and retains gauge readings and graph lookup',async()=>{
+  let flowCalled=false,graphCalled=false;const result=await discoverGauges(source,[mask],null,{includeFlow:false,flowReference:async()=>{flowCalled=true;throw new Error('Flow is disabled');},graphReference:async()=>{graphCalled=true;return null;}});assert.equal(flowCalled,false);assert.equal(graphCalled,true);assert.equal(result.length,1);assert.equal(result[0].label,'G1');assert.equal(result[0].name,'Selected station');assert.equal(result[0].flowOrder,undefined);
+});
 test('an empty flood-area match makes no ordering-reference request',async()=>{
   let called=false;const result=await discoverGauges(source,[],null,{flowReference:async()=>{called=true;}});assert.deepEqual(result,[]);assert.equal(called,false);
 });

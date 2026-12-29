@@ -34,7 +34,7 @@ export const CONFIG = {
     ,floodNotices:"https://services1.arcgis.com/vkTwD8kHw2woKBqV/arcgis/rest/services/BOM_Land_Warnings_RO/FeatureServer"
   },
   rendering:{qld:[137.7,-29.3,154.2,-9],detection:[720,950],width:1500,height:1120,minimumRegionalKm:180,padding:.4},
-  gauges:{observationAgeMinutes:120,feedAgeMinutes:45},
+  gauges:{observationAgeMinutes:120,feedAgeMinutes:45,flowEnabled:false}, // Keep the flow implementation dormant until it is reliable.
   profiles:{
     thunderstorm:{label:"Severe Thunderstorm",warning:["IDZ20006"],titles:["Severe Thunderstorm Warning | Australia"],tracking:["IDZ20007_track","IDZ20007"]},
     severeWeather:{label:"Severe Weather",warning:["IDZ20005"],titles:["Severe Weather Warning | Australia"],tracking:[]},

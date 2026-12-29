@@ -107,19 +107,19 @@ async function extras(snapshot,run,signal){
 async function loadGauges(snapshot,run,signal){
   if(!snapshot.active){state.gaugeStatus='ready';$('gaugeStatus').textContent='No active flood area: gauge reports are disabled.';updateButtons();return;}
   state.gaugeStatus='loading';$('gaugeStatus').textContent='Checking river gauges inside the selected flood area...';updateButtons();
-  try{const gauges=demo?(await import('./js/demo.js')).demoGauges(snapshot):await discoverGauges(connection,snapshot.scopeMasks,signal);checkAbort(signal);if(run!==state.version)return;
+  try{const gauges=demo?(await import('./js/demo.js')).demoGauges(snapshot):await discoverGauges(connection,snapshot.scopeMasks,signal,{includeFlow:CONFIG.gauges.flowEnabled});checkAbort(signal);if(run!==state.version)return;
     const map=gaugeMap(snapshot,gauges),blob=await canvasBlob(map),diagrams=[],diagramProducts=[];let flowNotice='';
-    try{const layout=gaugeDiagramLayout(gauges);flowNotice=layout.unconnected.length?layout.unconnected.length+' gauges have no verified selected connection; their readings remain in the index.':'';
+    if(CONFIG.gauges.flowEnabled)try{const layout=gaugeDiagramLayout(gauges);flowNotice=layout.unconnected.length?layout.unconnected.length+' gauges have no verified selected connection; their readings remain in the index.':'';
       for(const page of layout.pages){checkAbort(signal);const image=drawGaugeDiagram(snapshot,page,{signal}),flowBlob=await canvasBlob(image);checkAbort(signal);if(run!==state.version)return;
         diagrams.push({...page,data:image.toDataURL('image/jpeg',.94),width:image.width,height:image.height});diagramProducts.push(flowBlob);
       }
     }catch(error){checkAbort(signal);diagrams.length=0;diagramProducts.length=0;flowNotice='The river diagram could not be laid out. Gauge readings remain available in the index.';}
     checkAbort(signal);if(run!==state.version)return;state.gauges=gauges;state.gaugeMap=map;state.flowDiagrams=diagrams;state.gaugeStatus='ready';
     const base=(demo?'DEMO-':'')+'flooding-'+stamp(snapshot.generated);addProduct(blob,'Flood Warning / Watch + River Gauges',base+'-gauges.jpg');
-    diagramProducts.forEach((product,index)=>addProduct(product,'River gauge flow — '+(index+1)+' of '+diagrams.length,base+'-river-flow-'+(index+1)+'.jpg'));$('mapCount').textContent=(3+diagrams.length)+' JPEG exports';
-    $('gaugeStatus').textContent=gauges.length+' river gauges inside the selected flood area. '+gaugeFlowSummary(gauges)+' '+flowNotice+' Graphs load on request.';
+    if(CONFIG.gauges.flowEnabled)diagramProducts.forEach((product,index)=>addProduct(product,'River gauge flow — '+(index+1)+' of '+diagrams.length,base+'-river-flow-'+(index+1)+'.jpg'));$('mapCount').textContent=(3+diagrams.length)+' JPEG exports';
+    $('gaugeStatus').textContent=gauges.length+' river gauges inside the selected flood area. '+(CONFIG.gauges.flowEnabled?gaugeFlowSummary(gauges)+' '+flowNotice+' ':'')+'Graphs load on request.';
     for(const gauge of gauges){const card=document.createElement('article');card.className='camera-item gauge-item';card.style.borderLeftColor=GAUGE_COLOURS[gauge.category];const title=document.createElement('strong');title.textContent=gauge.label+' · '+gauge.name+(gauge.stationId?' ['+gauge.stationId+']':'');const reading=document.createElement('p');reading.textContent=gaugeReading(gauge);const observed=document.createElement('small');observed.textContent='Observed: '+gaugeTime(gauge.observedAt);const updated=document.createElement('small');updated.textContent='Feed updated: '+gaugeTime(gauge.updatedAt);card.append(title,reading,observed,updated);
-      const flow=document.createElement('small');flow.textContent=gaugeFlowLabel(gauge);card.append(flow);
+      if(CONFIG.gauges.flowEnabled){const flow=document.createElement('small');flow.textContent=gaugeFlowLabel(gauge);card.append(flow);}
       const timing=gaugeTiming(gauge,snapshot.generated.getTime());if(timing.length){const warning=document.createElement('small');warning.className='gauge-age';warning.textContent=timing.join(' · ');card.append(warning);}
       if(gauge.graphUrl){const link=document.createElement('a');link.href=gauge.graphUrl;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open source graph';card.append(link);}else{const note=document.createElement('small');note.textContent='Graph link unavailable.';card.append(note);}$('gaugeList').append(card);
     }
@@ -133,7 +133,7 @@ async function makePdf(kind){const snapshot=state.snapshot,gaugeDocument=kind===
   try{const fixtures=demo?await import('./js/demo.js'):null;let doc,summary;
     if(gaugeDocument){const graphs=fixtures?{entries:fixtures.demoGaugeGraphs(items),unavailable:0}:await retrieveGaugeGraphs(items,{connection,signal:controller.signal,onProgress:progress});checkAbort(controller.signal);if(run!==state.version)return;
       const map=state.gaugeMap,notes=graphs.unavailable?[graphs.unavailable+' graphs unavailable; their station readings remain in the report.']:[];
-      message.textContent='Composing the river gauge report...';doc=gaugeReportPdf({jsPDF:globalThis.jspdf?.jsPDF,snapshot,gauges:items,graphs:graphs.entries,gaugeOverview:map?{data:map.toDataURL('image/jpeg',.94),width:map.width,height:map.height}:null,flowDiagrams:state.flowDiagrams,notes,signal:controller.signal});summary=items.length+' gauges. '+notes.join(' ');
+      message.textContent='Composing the river gauge report...';doc=gaugeReportPdf({jsPDF:globalThis.jspdf?.jsPDF,snapshot,gauges:items,graphs:graphs.entries,gaugeOverview:map?{data:map.toDataURL('image/jpeg',.94),width:map.width,height:map.height}:null,flowDiagrams:CONFIG.gauges.flowEnabled?state.flowDiagrams:[],includeFlow:CONFIG.gauges.flowEnabled,notes,signal:controller.signal});summary=items.length+' gauges. '+notes.join(' ');
     }else{const selection=filterCameraPhotos(items,{filter:photoFilter,profile:snapshot.profile,now:exportNow}),photos=fixtures?{included:fixtures.demoPhotos(selection.cameras),stale:selection.stale,unverified:selection.unverified,unavailable:0}:await retrievePhotos(items,{connection,signal:controller.signal,onProgress:progress,profile:snapshot.profile,filter:photoFilter,now:exportNow});checkAbort(controller.signal);if(run!==state.version)return;
       const omitted=cameraOmissions(photos),filterLabel=CAMERA_PHOTO_FILTERS[photoFilter].label;
       if(!photos.included.length)throw new Error('No eligible photographs were retrieved. '+(omitted?omitted+'. ':'')+'No camera PDF generated.');
