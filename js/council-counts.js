@@ -36,9 +36,10 @@ function aggregate(rows){
   const totals=new Map();
   for(const row of rows){
     const label=typeof row.label==='string'?clean(row.label):'',key=councilKey(label);
-    if(!key||!validCount(row.count)||!validCount(row.estimatedCount??0)||(row.estimatedCount??0)>row.count)return null;
+    if(!key||!validCount(row.count)||!validCount(row.estimatedCount??0)||(row.estimatedCount??0)>row.count||!validCount(row.spatialCount??0)||(row.estimatedCount??0)+(row.spatialCount??0)>row.count)return null;
     const saved=totals.get(key)||{label,count:0,estimatedCount:0};
     saved.count+=row.count;saved.estimatedCount+=row.estimatedCount??0;
+    if(row.spatialCount)saved.spatialCount=(saved.spatialCount||0)+row.spatialCount;
     if(!validCount(saved.count))return null;
     totals.set(key,saved);
   }
@@ -96,7 +97,7 @@ export function providerCouncils(manifest,now=Date.now(),feed){
         (complete?entry.total_customers===current.total_customers:
           entry.current_total_customers===current.total_customers&&validCount(entry.unallocated_customers)&&entry.total_customers+entry.unallocated_customers===current.total_customers&&entry.current_event_count===events.length&&validCount(entry.matched_event_count)&&entry.matched_event_count<=events.length))published=rows;
     }
-    let confirmed=[],estimated=[],matched=0;
+    let confirmed=[],unresolved=[],matched=0;
     for(const f of events){
       const p=f.properties,n=p.affected_customers;
       const alloc=Array.isArray(p.lga_allocations)?p.lga_allocations.map(r=>({label:typeof r?.lga_name==='string'?r.lga_name:'',count:r?.affected_customers})):null;
@@ -105,20 +106,30 @@ export function providerCouncils(manifest,now=Date.now(),feed){
         sourceKey(p.council_source_url)===sourceKey(textSources[code])&&+verifiedTime(p.council_data_as_of_utc)===+updated&&
         rows&&rows.length===alloc.length&&rows.length&&rows.reduce((sum,r)=>sum+r.count,0)===n){
         confirmed.push(...rows);matched++;
-      }else estimated.push({label:f.geometry&&clean(p.lga_name)?clean(p.lga_name):'Unknown',count:n,estimatedCount:n});
+      }else unresolved.push(f);
     }
     const official=aggregate(confirmed);
     // Cross-check the event allocations against the separately published
     // council totals. Never mix unverified allocations with official rows.
     if(!published||!official||signature(official)!==signature(published)||(complete&&matched!==events.length)||(partial&&matched!==entry.matched_event_count)){
       confirmed=[];
-      estimated=events.map(f=>({label:f.geometry&&clean(f.properties.lga_name)?clean(f.properties.lga_name):'Unknown',count:f.properties.affected_customers,estimatedCount:f.properties.affected_customers}));
+      unresolved=events;
       published=null;
     }
-    const rows=aggregate([...confirmed,...estimated]);
-    if(!rows||rows.reduce((sum,r)=>sum+r.count,0)!==current.total_customers)return [code,null];
-    const estimatedCustomers=rows.reduce((sum,r)=>sum+r.estimatedCount,0);
-    return [code,{rows,estimatedCustomers,verifiedCustomers:current.total_customers-estimatedCustomers,
+    const spatial=[],estimated=[],cross=new Map();
+    for(const f of unresolved){
+      const p=f.properties,n=p.affected_customers,info=p.lga_spatial;
+      const names=info?.method==='polygon_intersection'&&Array.isArray(info.lgas)&&info.lgas.every(name=>typeof name==='string'&&councilKey(name))?info.lgas.map(name=>clean(name)):[];
+      const keys=names.map(councilKey);
+      if(code==='energex'&&f.geometry&&names.length&&new Set(keys).size===keys.length){
+        if(names.length===1)spatial.push({label:names[0],count:n,spatialCount:n});
+        else{const sorted=names.sort((a,b)=>councilKey(a).localeCompare(councilKey(b))),key=JSON.stringify(sorted.map(councilKey)),group=cross.get(key)||{lgas:sorted,count:0};group.count+=n;cross.set(key,group);}
+      }else estimated.push({label:f.geometry&&clean(p.lga_name)?clean(p.lga_name):'Unknown',count:n,estimatedCount:n});
+    }
+    const crossBoundary=[...cross.values()],rows=aggregate([...confirmed,...spatial,...estimated]),crossCustomers=crossBoundary.reduce((sum,row)=>sum+row.count,0);
+    if(!rows||rows.reduce((sum,r)=>sum+r.count,0)+crossCustomers!==current.total_customers)return [code,null];
+    const estimatedCustomers=rows.reduce((sum,r)=>sum+r.estimatedCount,0),spatialCustomers=rows.reduce((sum,r)=>sum+(r.spatialCount||0),0);
+    return [code,{rows,crossBoundary,estimatedCustomers,spatialCustomers,verifiedCustomers:current.total_customers-estimatedCustomers-spatialCustomers-crossCustomers,
       delayed:Boolean(published&&entry.retained),councilAsOf:published?aest(updated):null,currentAsOf:aest(current.source_updated_utc),locationsUnavailable:current.basis==='council'}];
   }));
 }

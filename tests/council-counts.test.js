@@ -128,3 +128,27 @@ test('verified council-only fallback remains reportable without map locations',(
   assert.match(r.text,/Total: 63 customers/);assert.match(r.text,/Map locations unavailable/);
   assert.doesNotMatch(r.text,/estimated council allocation/);
 });
+
+test('Energex full-polygon fallback counts single and cross-boundary events once and scopes uncertainty',()=>{
+  const {m,feed}=liveFixture();m.provider_council_counts.energex={status:'error'};
+  feed.features[0].geometry={type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,0]]]};
+  feed.features[1].geometry={type:'Polygon',coordinates:[[[0,0],[2,0],[2,1],[0,0]]]};
+  feed.features[0].properties.lga_spatial={method:'polygon_intersection',lgas:['Ipswich City']};
+  feed.features[1].properties.lga_spatial={method:'polygon_intersection',lgas:['Scenic Rim Regional','Logan City']};
+  const powerCounts=providerCouncils(m,now,feed),data=powerCounts.energex;
+  assert.equal(data.estimatedCustomers,0);assert.equal(data.spatialCustomers,37);assert.equal(data.verifiedCustomers,0);
+  assert.deepEqual(data.crossBoundary,[{lgas:['Logan City','Scenic Rim Regional'],count:26}]);
+  const lgas=['Ipswich City','Scenic Rim Regional','Logan City','Brisbane City'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const common={allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'};
+  const all=buildReport({...common,lgas,statewide:true});assert.match(all.text,/Total: 63 customers/);assert.match(all.text,/Ipswich City: 37 customers \(polygon-based allocation\)/);assert.match(all.text,/Logan City \/ Scenic Rim Regional: 26 customers \(combined\)/);assert.doesNotMatch(all.text,/across the provider network/);
+  const both=buildReport({...common,lgas:lgas.slice(1,3)});assert.match(both.text,/Total: 26 customers/);
+  const part=buildReport({...common,lgas:lgas.slice(0,2)});assert.match(part.text,/Total excluding cross-boundary outages: 37 customers/);assert.match(part.text,/26 customers \(combined\).*extends beyond warning LGAs/);assert.doesNotMatch(part.text,/Total: 63 customers/);
+  const one=buildReport({...common,lgas:[lgas[1]]});assert.match(one.text,/Outage counts .* incomplete/);assert.match(one.text,/26 customers \(combined\)/);
+  const unrelated=buildReport({...common,lgas:[lgas[3]]});assert.match(unrelated.text,/No current unplanned outages reported/);assert.doesNotMatch(unrelated.text,/cross-boundary|combined|polygon-based/);
+});
+test('official allocations take precedence and invalid spatial metadata retains the existing estimate warning',()=>{
+  const {m,feed}=liveFixture();feed.features[0].properties.lga_spatial={method:'polygon_intersection',lgas:['Logan City','Brisbane City']};
+  feed.features[1].properties.lga_spatial={method:'polygon_intersection',lgas:['Scenic Rim Regional','Scenic Rim Regional Council']};
+  const data=providerCouncils(m,now,feed).energex;
+  assert.equal(data.verifiedCustomers,37);assert.equal(data.estimatedCustomers,26);assert.deepEqual(data.crossBoundary,[]);assert.equal(data.rows[0].label,'Ipswich City');
+});

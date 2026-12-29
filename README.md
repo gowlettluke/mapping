@@ -84,3 +84,7 @@ On **Severe Thunderstorm** and **Severe Weather**, generating maps compares the 
 The browser keeps one timestamp and list of LGA names per warning type, organisation and warning layer. Demo checks are separate. Clearing site data clears the comparison history. The comparison uses the existing map results and requires no extra requests or scheduled checks.
 
 On those two tabs, **LGAs by warning area** lists the councils intersecting each separate footprint in the current warning image, ordered by its northern edge and then west to east for ties. A council can appear under several areas. The app identifies connected footprints before clipping to Queensland land, so a coastal gap alone does not split a warning area. Touching or overlapping polygons rendered as one continuous footprint appear together. The history comparison continues to use the combined LGA list.
+
+### Energex spatial council fallback
+
+Official current event/council allocations still take priority. If those are unavailable, the validated outage feed may supply full-polygon LGA membership (`lga_spatial`). A single fully covered LGA receives the event total, explicitly labelled polygon-based; multiple LGAs share a combined entry counted once. Combined entries that extend beyond the selected warning LGAs are shown separately and excluded from its total. Outages wholly outside the selected LGAs do not add cross-boundary warnings. No customer count is divided using area percentages. Missing or unresolved spatial metadata retains the existing estimated-allocation caveat.
