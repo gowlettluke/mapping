@@ -61,6 +61,43 @@ export function catchmentFloodLabels(mask,collection,{reserved=[]}={}){
   return {image:c,boxes:placed,mode:'catchments'};
 }
 
+// When GetLegendGraphic fails, use a real patch of the selected watch's
+// WMS image, not a guessed colour or flood-warning severity classification.
+// Keep the entire sample inside the selected geometry so a neighbouring
+// watch, boundary or background cannot be mistaken for its symbology.
+export function watchLegendSample(mask,inside){
+  const {width:w,height:h,visible}=mask||{};
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||visible?.length!==w*h||inside?.length!==w*h)return null;
+  const stride=w+1,area=new Uint32Array(stride*(h+1)),ink=new Uint32Array(area.length);
+  for(let y=0;y<h;y++){let a=0,b=0;for(let x=0;x<w;x++){
+    const i=y*w+x,j=(y+1)*stride+x+1;a+=inside[i]?1:0;b+=inside[i]&&visible[i]?1:0;
+    area[j]=area[j-stride]+a;ink[j]=ink[j-stride]+b;
+  }}
+  const sum=(grid,x,y,width,height)=>grid[(y+height)*stride+x+width]-grid[y*stride+x+width]-grid[(y+height)*stride+x]+grid[y*stride+x];
+  for(const [width,height] of [[40,24],[24,16],[12,8]]){
+    if(width>w||height>h)continue;
+    let best=null,score=0;
+    for(let y=0;y<=h-height;y+=2)for(let x=0;x<=w-width;x+=2){
+      if(sum(area,x,y,width,height)!==width*height)continue;
+      const hits=sum(ink,x,y,width,height);if(hits<Math.max(6,Math.ceil(width*height*.05)))continue;
+      if(hits>score){score=hits;best={x,y,width,height};}
+    }
+    if(best)return best;
+  }
+  return null;
+}
+export function watchLegendFromMap(image,mask,inside){
+  if(!image||image.width!==mask?.width||image.height!==mask?.height)return null;
+  const sample=watchLegendSample(mask,inside);if(!sample)return null;
+  const c=canvas(310,34),ctx=c.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+  ctx.fillStyle='#f4f2ee';ctx.fillRect(0,5,40,24);
+  ctx.drawImage(image,sample.x,sample.y,sample.width,sample.height,0,5,40,24);
+  ctx.strokeStyle='#8a949b';ctx.strokeRect(.5,5.5,39,23);
+  ctx.fillStyle='#334552';ctx.font='12px Arial';ctx.fillText('Flood watch area (sample from map)',49,21);
+  return c;
+}
+
 // Standard key verified against BoM's published "Flood Warning Extent and
 // Severity" legend (FOI30-167 released documents set 3, PDF page 169).
 // These are warning-AREA categories, never inferred gauge classifications.

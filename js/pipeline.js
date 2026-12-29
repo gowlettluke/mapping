@@ -7,9 +7,9 @@ import {normaliseRoads,buildReport} from './report.js';
 import {providerCouncils,verifiedCurrentOutages} from './council-counts.js';
 import {aest,checkAbort} from './utils.js';
 import {floodReference} from './flood-references.js';
-import {nativeFloodLabels,catchmentFloodLabels,mapReservations} from './flood-display.js';
+import {nativeFloodLabels,catchmentFloodLabels,mapReservations,watchLegendFromMap} from './flood-display.js';
 import {withDeadline} from './connections.js';
-import {scopeFloodWeather} from './flood-scope.js';
+import {scopeFloodWeather,floodGeometryPixels} from './flood-scope.js';
 import {currentFloodNotices,loadFloodNotices} from './flood-notices.js';
 export function warningLgas(collection,masks){return collection.features.filter(f=>masks.some(m=>rasterIntersects(m,f.geometry)));}
 // The combined list and per-area lists use exactly the same covered LGA pixels.
@@ -81,8 +81,15 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
       labels=catchmentFloodLabels(displayMask,currentReferences.length?{features:currentReferences}:refs,{reserved:mapReservations(width,height,context.locator)});
       if(!labels.boxes.length)notices.push('Flood area names could not be loaded.');
     }
-    if(!legend&&kind==='Flood Watch')notices.push('The source flood watch legend could not be loaded.');
-    floodDisplay={kind,labels:labels.image,labelBoxes:labels.boxes,labelMode:labels.mode,legend};
+    let legendMode=legend?'source':'standard';
+    if(!legend&&kind==='Flood Watch'){
+      // The map is already validated against the selected watch catchments.
+      // A source swatch is optional; never change the warning detection.
+      try{legend=watchLegendFromMap(weather.canvas,weather.mask,floodGeometryPixels(weather.mask,floodSelection.scopeGeometries));}catch{checkAbort(signal);}
+      legendMode=legend?'map-sample':'unavailable';
+      if(!legend)notices.push('The source flood watch legend could not be loaded and a map sample was unavailable.');
+    }
+    floodDisplay={kind,labels:labels.image,labelBoxes:labels.boxes,labelMode:labels.mode,legend,legendMode};
   }
   let trackingImage=null;if(tracking&&active&&spec.tracking.length){try{trackingImage=await connection.render('warning',extent,width,height,spec.tracking,[],signal);}catch{notices.push('Storm tracking was unavailable; it was omitted.');}}
   const coverage=weather.sourceMask ? stormLgaCoverage(boundary,weather.mask,weather.sourceMask) : null;
