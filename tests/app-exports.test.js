@@ -9,7 +9,7 @@ function fakeCanvas(width=400,height=300){
   // crops each rectangle to its pixel bounds before reading this opaque fill.
   const ctx={measureText:value=>({width:String(value).length*7}),createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4).fill(255)})};
   for(const method of ['save','restore','drawImage','fillRect','strokeRect','beginPath','closePath','rect','clip','translate','moveTo','lineTo','fill','stroke','strokeText','fillText','putImageData','arc','setLineDash'])ctx[method]=()=>{};
-  return {width,height,getContext:()=>ctx,toDataURL:()=> 'data:image/png;base64,c3ludGhldGlj'};
+  return {width,height,getContext:()=>ctx,toDataURL:()=> 'data:image/png;base64,c3ludGhldGlj',toBlob:cb=>cb(new Blob(['synthetic map']))};
 }
 function element(){return {children:[],value:'',checked:false,hidden:false,disabled:false,textContent:'',style:{},dataset:{},listeners:new Map(),classList:{add(){},remove(){},toggle(){}},setAttribute(){},addEventListener(name,fn){this.listeners.set(name,fn);},append(...children){this.children.push(...children);},replaceChildren(...children){this.children=[...children];},focus(){}};}
 
@@ -24,7 +24,7 @@ test('actual application exports and selected-warning analysis',async t=>{
   class PDF {constructor(){this.texts=[];documents.push(this);}addPage(){}setFont(){}setFontSize(){}setTextColor(){}setDrawColor(){}line(){}rect(){}text(value){this.texts.push(String(value));}link(){}splitTextToSize(value){return [value];}addImage(){}output(){return new Blob(['synthetic PDF']);}}
   globalThis.jspdf={jsPDF:PDF};setCanvasFactory(fakeCanvas);
   t.after(()=>{for(const [name,value]of Object.entries(previous)){if(value===undefined)delete globalThis[name];else globalThis[name]=value;}});
-  const appUrl=new URL('../app.js',import.meta.url),source=(await readFile(appUrl,'utf8')).replace(/(from\s+|import\()(['"])(\.\.?\/[^'"]+)\2/g,(_,prefix,quote,specifier)=>prefix+quote+new URL(specifier,appUrl).href+quote),app=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {state,makePdf,updateButtons,invalidate,extras,connection,restoreCameraFilter,refreshCameras,cameraPhotoSelection};').toString('base64'));
+  const appUrl=new URL('../app.js',import.meta.url),source=(await readFile(appUrl,'utf8')).replace(/(from\s+|import\()(['"])(\.\.?\/[^'"]+)\2/g,(_,prefix,quote,specifier)=>prefix+quote+new URL(specifier,appUrl).href+quote),app=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {state,makePdf,updateButtons,invalidate,extras,connection,restoreCameraFilter,refreshCameras,cameraPhotoSelection,refreshSection};').toString('base64'));
   function reset(){
     downloads.length=documents.length=requests.length=0;storage.clear();globalThis.fetch=immediateFetch;const now=new Date();
     Object.assign(app.state,{profile:'flooding',ready:true,pdf:null,pdfKind:null,cameraPhase:'ready',gaugeStatus:'ready',cameraNotices:[],flowDiagrams:[],floodScanned:true,
@@ -90,7 +90,13 @@ test('actual application exports and selected-warning analysis',async t=>{
   await t.test('a statewide map with no active warning does not invent affected districts',async()=>{
     const snapshot=analysis();snapshot.active=false;app.connection.districts=async()=>{throw new Error('No district query expected');};await app.extras(snapshot,app.state.version,new AbortController().signal);assert.equal(elements.get('affectedDistricts').textContent,'No active warning.');
   });
+  await t.test('refresh areas and cameras independently without invalidating the snapshot',async()=>{
+    const snapshot=analysis();let districtsCalls=0,cameraCalls=0;snapshot.affected=[];app.connection.districts=async()=>{districtsCalls++;return districts;};app.connection.cameraCollections=async()=>{cameraCalls++;return [];};
+    await app.refreshSection('areas');assert.equal(districtsCalls,1);assert.equal(cameraCalls,0);assert.equal(app.state.snapshot,snapshot);
+    await app.refreshSection('cameras');assert.equal(districtsCalls,1);assert.equal(cameraCalls,1);assert.equal(app.state.snapshot,snapshot);assert.equal(app.state.gaugeStatus,'ready');
+    assert.equal(app.state.refreshes.size,0);
+  });
   await t.test('both entry pages offer separate exports without the combined-report checkboxes',async()=>{
-    for(const entry of ['index.html','demo.html']){const body=await readFile(new URL('../'+entry,import.meta.url),'utf8');assert.equal([...body.matchAll(/id="cameraPdf"/g)].length,1);assert.equal([...body.matchAll(/id="gaugePdf"/g)].length,1);assert.doesNotMatch(body,/id="includeCameras"|id="includeGauges"|Generate Flood Report PDF/);}
+    for(const entry of ['index.html','demo.html']){const body=await readFile(new URL('../'+entry,import.meta.url),'utf8');for(const id of ["refreshAreas","refreshReport","refreshRadar","refreshInfrastructure","refreshGauges","refreshCameras"])assert.ok(body.includes('id="'+id+'"'));assert.equal([...body.matchAll(/id="cameraPdf"/g)].length,1);assert.equal([...body.matchAll(/id="gaugePdf"/g)].length,1);assert.doesNotMatch(body,/id="includeCameras"|id="includeGauges"|Generate Flood Report PDF/);}
   });
 });

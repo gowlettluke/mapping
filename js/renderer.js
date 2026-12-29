@@ -60,14 +60,14 @@ function legend(ctx,width,y,radar,labelMinimum,floodKind){ctx.fillStyle='#333';c
     ctx.strokeStyle=ROAD_STYLES.closed.colour;ctx.lineWidth=ROAD_STYLES.closed.width;ctx.beginPath();ctx.moveTo(16,y+83);ctx.lineTo(51,y+83);ctx.stroke();ctx.fillStyle='#333';ctx.fillText('Road closed',60,y+87);ctx.strokeStyle=ROAD_STYLES.restricted.colour;ctx.lineWidth=ROAD_STYLES.restricted.width;ctx.setLineDash(ROAD_STYLES.restricted.dash);ctx.beginPath();ctx.moveTo(240,y+83);ctx.lineTo(275,y+83);ctx.stroke();ctx.setLineDash([]);ctx.fillText('Road restricted / conditional access',284,y+87);ctx.fillStyle='#58636c';ctx.fillText(labelMinimum?'Number labels: '+labelMinimum.toLocaleString('en-AU')+'+ customers per outage':'Number labels: all reported counts',650,y+87);
   }
 }
-export function composeProducts(snapshot){
+export function composeProducts(snapshot,{only}={}){
   const {extent,background,warning,radar,tracking=null,mask,lgas,context,outages,roads,profile,active,generated,scopeLabel='',demo=false,outageLabelMinimum,floodDisplay=null,floodNotice=null}=snapshot;
   const width=warning.width,height=warning.height,p=transform(extent,width,height),flood=profile==='flooding',outline=flood?canvas(width,height):outlineCanvas(mask),probe=canvas(width,1).getContext('2d'),labelMinimum=normaliseLabelMinimum(outageLabelMinimum);probe.font='11px Arial';
   const floodKind=flood?(floodDisplay?.kind||'Flood Warning'):null,floodLegend=active&&flood?floodLegendLayout(floodDisplay?.legend,width,floodKind):{height:0};
   const footerFor=withRadar=>flood?mapFooter(probe,snapshot,width,{radar:withRadar}):['Generated '+aest(generated),demo?'Sources: synthetic test fixtures - not operational observations.':'Sources: Bureau of Meteorology warning/radar via authenticated ArcGIS; Queensland Government boundaries; Queensland power outage feed; QLDTraffic.',demo?'Background: synthetic demo geometry.':context.basemapUnavailable?'Background: Queensland boundary context.':'Basemap: '+(context.credits?.copyrightText||CREDIT_FALLBACK)];
   const top=flood?MAP_TOP:70;
   const make=(withRadar)=>{
-    const footerLines=[...footerFor(withRadar),...(!withRadar?(snapshot.outageNotices||[]):[])].flatMap(t=>wrap(probe,t,width-32)),footerH=20+footerLines.length*16;
+    const footerLines=[...footerFor(withRadar),...(snapshot.scopeGenerated?['Warning area as at '+aest(snapshot.scopeGenerated)]:[]),...(!withRadar?(snapshot.outageNotices||[]):[])].flatMap(t=>wrap(probe,t,width-32)),footerH=20+footerLines.length*16;
     const legendH=(withRadar?89:112)+floodLegend.height,c=canvas(width,top+height+legendH+footerH),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
     if(flood)drawMapHeading(ctx,snapshot,withRadar?'Warning areas and radar':'Road conditions and power outages',width);
     else{ctx.font='bold 25px Arial';ctx.fillStyle='#17222c';ctx.fillText((active?'Queensland '+CONFIG.profiles[profile].label+' Warning':'Queensland Statewide')+' + '+(withRadar?'Radar':'Infrastructure Impacts'),16,29);ctx.font='13px Arial';ctx.fillStyle='#58636c';ctx.fillText(scopeLabel||(active?'Current warning extent with regional context':'No active warning detected in Queensland'),16,53);}
@@ -96,7 +96,7 @@ export function composeProducts(snapshot){
     if(active&&floodNotice?.scopeGeometries?.length){ctx.fillStyle='#fff';ctx.fillRect(12,legendY+8,235,27);warningFocusLegend(ctx,16,legendY+20,floodKind);}
     ctx.font='11px Arial';ctx.fillStyle='#4d5962';footerLines.forEach((line,i)=>ctx.fillText(line,16,top+height+legendH+17+i*16));return c;
   };
-  return {radar:make(true),infrastructure:make(false),outline};
+  return {radar:only==='infrastructure'?null:make(true),infrastructure:only==='radar'?null:make(false),outline};
 }
 export async function exportProducts(products){return {radar:await canvasBlob(products.radar),infrastructure:await canvasBlob(products.infrastructure)};}
 export function cameraMap(snapshot,cameras,width=1450,height=Math.round(width*(snapshot.extent[3]-snapshot.extent[1])/(snapshot.extent[2]-snapshot.extent[0]))){const c=canvas(width,height),ctx=c.getContext('2d'),flood=snapshot.profile==='flooding';ctx.save();ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();

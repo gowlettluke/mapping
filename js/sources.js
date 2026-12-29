@@ -31,6 +31,13 @@ export async function majorRivers(extent,scopeText,signal,{read=json,query=query
   const where="hierarchy = 'Major' AND name IN ("+names.map(name=>"'"+name.replace(/'/g,"''")+"'").join(',')+')';
   return query(CONFIG.publicSources.rivers,{extent,where,fields:'name,hierarchy',simplify:.001,signal,timeout:12000});
 }
+// Refresh only the volatile infrastructure feeds; preserve all map references.
+export async function loadInfrastructure(signal,{read=json}={}){
+  const src=CONFIG.publicSources,keys=['outages','manifest','traffic'],urls=[src.outages,src.outageManifest,src.traffic];
+  const results=await Promise.allSettled(urls.map(url=>read(url,{signal}))),data={},notices=[];
+  results.forEach((result,index)=>{if(result.status==='fulfilled')data[keys[index]]=result.value;else notices.push(keys[index]+': '+errorText(result.reason));});
+  return {data,notices};
+}
 export async function loadPublic(extent,signal,{cartography=false,riverScope=''}={}){const src=CONFIG.publicSources,jobs={outages:()=>json(src.outages,{signal}),manifest:()=>json(src.outageManifest,{signal}),traffic:()=>json(src.traffic,{signal}),coastline:()=>queryArcgis(src.coastline,{extent,fields:'feature_type',simplify:.0004,signal}),border:()=>queryArcgis(src.border,{extent,fields:'border_desc,state_desc',simplify:.0004,signal}),locator:()=>locator(signal),credits:()=>cached('credits',()=>json(src.topoMetadata+'?f=json',{signal}))};
   if(cartography)Object.assign(jobs,{
     // Current populated places only; homesteads and historical settlements

@@ -88,3 +88,7 @@ On those two tabs, **LGAs by warning area** lists the councils intersecting each
 ### Energex spatial council fallback
 
 Official current event/council allocations still take priority. If those are unavailable, the validated outage feed may supply full-polygon LGA membership (`lga_spatial`). A single fully covered LGA receives the event total; multiple LGAs share a slash-separated entry counted once. The report omits routine polygon provenance, combined labels and fresh retained-council advisories while retaining material coverage and allocation limitations. Combined entries that extend beyond the selected warning LGAs are shown separately and excluded from its total. Outages wholly outside the selected LGAs do not add cross-boundary warnings. No customer count is divided using area percentages. Missing or unresolved spatial metadata retains the existing estimated-allocation caveat.
+
+### Independent section refreshes
+
+Generate maps still refreshes all products and establishes the warning footprint. Individual controls refresh radar, infrastructure, report text, cameras, river gauges, and affected-area/district analysis against that saved footprint. Refreshed maps and report text identify the original warning-area time separately from the refresh time. Generate maps again to obtain the latest warning extent. Refreshing report text replaces edits; refreshing other sections does not. Camera and gauge refreshes are disabled during PDF generation. Switching warning selection cancels pending section requests.

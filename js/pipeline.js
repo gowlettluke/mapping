@@ -1,11 +1,11 @@
 import {CONFIG} from '../config.js';
 import {projectedBounds,geographicBounds,fitExtent,contains,lgaName,path,transform} from './geometry.js';
 import {warningCanvas,clipWarningCanvas,analyseCanvas,labelWarningAreas,rasterIntersects} from './raster.js';
-import {lgas,loadPublic,majorNames} from './sources.js';
+import {lgas,loadPublic,majorNames,loadInfrastructure} from './sources.js';
 import {basemap,composeProducts,exportProducts} from './renderer.js';
 import {normaliseRoads,buildReport} from './report.js';
 import {providerCouncils,verifiedCurrentOutages} from './council-counts.js';
-import {aest,checkAbort} from './utils.js';
+import {aest,checkAbort,canvasBlob} from './utils.js';
 import {floodReference} from './flood-references.js';
 import {nativeFloodLabels,catchmentFloodLabels,mapReservations,watchLegendFromMap} from './flood-display.js';
 import {withDeadline} from './connections.js';
@@ -109,10 +109,44 @@ export async function generateSnapshot({connection,profile='thunderstorm',select
   const products=composeProducts({...snapshot,outages:mapOutages});const blobs=await exportProducts(products);radar.close?.();trackingImage?.close?.();
   return {snapshot,products,blobs,notices};
 }
+// Section refreshes use the saved warning footprint, not a silently changed
+// warning. Each gets its own data timestamp; the shared snapshot stays intact.
+export async function refreshInfrastructureSnapshot(snapshot,signal,{load=loadInfrastructure,now=()=>new Date()}={}){
+  if(snapshot.demo)return {...snapshot,generated:now(),scopeGenerated:snapshot.scopeGenerated||snapshot.generated};
+  const {data,notices}=await load(signal);checkAbort(signal);
+  const generated=now(),context={...snapshot.context,outages:data.outages,manifest:data.manifest,traffic:data.traffic};
+  const verified=verifiedCurrentOutages(context.outages,context.manifest,generated.getTime());
+  const outageNotices=['energex','ergon'].filter(code=>!verified[code]).map(code=>(code==='energex'?'Energex':'Ergon')+' current outage feed could not be verified; omitted from the map (not zero outages).');
+  for(const code of ['energex','ergon'])if(verified[code]?.current.basis==='council'&&verified[code].events.some(f=>!f.geometry))outageNotices.push((code==='energex'?'Energex':'Ergon')+' outage locations unavailable; verified text-feed counts remain in the report.');
+  if(context.traffic?.type!=='FeatureCollection')outageNotices.push('Current road data unavailable; road closures omitted.');
+  const outages={type:'FeatureCollection',features:[...Object.values(verified).flatMap(value=>value?.events||[]),...(Array.isArray(context.outages?.features)?context.outages.features:[]).filter(f=>f?.properties?.provider_code==='au.qld.essentialenergy')]};
+  return {...snapshot,generated,scopeGenerated:snapshot.scopeGenerated||snapshot.generated,context,roads:normaliseRoads(context.traffic,generated.getTime()),outages,outageNotices,refreshNotices:notices};
+}
+export async function refreshMapProduct(snapshot,kind,connection,signal,{tracking=false,outageLabelMinimum}={}){
+  let fresh,radar=null,trackingImage=null;
+  try{
+    if(kind==='infrastructure')fresh=await refreshInfrastructureSnapshot(snapshot,signal);
+    else if(kind==='radar'){
+      if(snapshot.demo)radar=snapshot.radar;
+      else radar=await connection.render('radar',snapshot.extent,snapshot.warning.width,snapshot.warning.height,CONFIG.radar.names,CONFIG.radar.titles,signal);
+      if(tracking&&snapshot.active&&CONFIG.profiles[snapshot.profile].tracking.length){
+        if(snapshot.demo)trackingImage=snapshot.tracking;
+        else trackingImage=await connection.render('warning',snapshot.extent,snapshot.warning.width,snapshot.warning.height,CONFIG.profiles[snapshot.profile].tracking,[],signal);
+      }
+      fresh={...snapshot,generated:new Date(),scopeGenerated:snapshot.scopeGenerated||snapshot.generated,radar,tracking:trackingImage};
+    }else throw new Error('Unknown map product');
+    checkAbort(signal);
+    const product=composeProducts({...fresh,outages:fresh.outages||fresh.context.outages,outageLabelMinimum:outageLabelMinimum??snapshot.outageLabelMinimum},{only:kind})[kind];
+    const blob=await canvasBlob(product);checkAbort(signal);return {blob,generated:fresh.generated,notices:fresh.refreshNotices||[]};
+  }finally{if(!snapshot.demo){radar?.close?.();trackingImage?.close?.();}}
+}
+export async function refreshReport(snapshot,signal){
+  return snapshotReport(await refreshInfrastructureSnapshot(snapshot,signal),signal);
+}
 export async function snapshotReport(snapshot,signal){const {context,active,affected,lgas,generated}=snapshot;
   let names=[],majorAvailable=true;
   if(snapshot.demo)names=snapshot.demoMajorNames||[];else if(snapshot.roads.some(r=>r.condition==='closed'))try{names=await majorNames(signal);}catch{majorAvailable=false;}
   checkAbort(signal);const selected=active?affected:lgas.features;
   return buildReport({lgas:selected,allLgas:lgas,powerCounts:snapshot.demo?providerCouncils(context.manifest,generated.getTime()):providerCouncils(context.manifest,generated.getTime(),context.outages??null),roads:snapshot.roads,trafficAvailable:context.traffic?.type==='FeatureCollection',majorNames:names,majorAvailable,asAt:aest(generated),areaLabel:active?'the LGAs affected by this warning':'Queensland',statewide:!active,
-    scope:active?'Unplanned outages and major road closures in warning LGAs; impacts may extend beyond the warning area.':'Queensland-wide unplanned outages and major road closures; no active warning detected.'});
+    scope:(active?'Unplanned outages and major road closures in warning LGAs; impacts may extend beyond the warning area.':'Queensland-wide unplanned outages and major road closures; no active warning detected.')+(snapshot.scopeGenerated?' Warning area as at '+aest(snapshot.scopeGenerated)+'.':'')});
 }
