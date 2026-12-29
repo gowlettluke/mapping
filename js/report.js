@@ -70,7 +70,7 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
     if(data.currentAsOf&&qualifications.length)qualifications.push('Current outage source updated '+data.currentAsOf+'.');
     caveat=[caveat,...qualifications].filter(Boolean).join(' ');
     if(qualifications.length)notes.push(name+': '+qualifications.join(' '));
-    sections.push({heading:'Power outages - '+name,summary,rows:[...rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')})),...combined.map(({label,detail})=>({label,detail})),...partial.map(({label,detail})=>({label,detail}))],caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
+    sections.push({heading:'Unplanned power outages - '+name,summary,rows:[...rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')})),...combined.map(({label,detail})=>({label,detail})),...partial.map(({label,detail})=>({label,detail}))],caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
   }
   const major=new Set(majorNames.map(roadKey)),roadGroups=new Map(),roadEvents=new Map();
   for(const r of trafficAvailable&&majorAvailable?roads:[]){if(r.condition!=='closed'||!major.has(roadKey(r.name)))continue;const id=r.id??JSON.stringify([r.geometry,r.name,r.location,r.locality]);if(roadEvents.has(id))roadEvents.get(id).geometries.push(r.geometry);else roadEvents.set(id,{...r,geometries:[r.geometry]});}
@@ -85,7 +85,7 @@ const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').r
 export function reportHtml(text,{newTab=false}={}){return String(text).split(/\r?\n/).map(line=>{if(!line)return '<p><br></p>';const attrs=newTab?' target="_blank" rel="noopener noreferrer"':'';
   const prefix=['Source: ','Further information: '].find(p=>line.startsWith(p));
   for(const url of Object.values(LINKS)){const suffix=' - '+url;if(prefix&&line.endsWith(suffix))return `<p>${prefix}<a href="${url}"${attrs}>${esc(line.slice(prefix.length,-suffix.length))}</a></p>`;}
-  if(/^(Power outages - (Energex|Ergon)|Major road closures)$/.test(line))return '<p><strong>'+esc(line)+'</strong></p>';
+  if(/^(Unplanned power outages - (Energex|Ergon)|Major road closures)$/.test(line))return '<p><strong>'+esc(line)+'</strong></p>';
   let value=esc(line);for(const url of Object.values(LINKS))value=value.split(url).join(`<a href="${url}"${attrs}>${url}</a>`);return '<p>'+value+'</p>';
 }).join('');}
 export const clipboardHtml=text=>'<html><head><meta charset="utf-8"></head><body>'+reportHtml(text)+'</body></html>';
