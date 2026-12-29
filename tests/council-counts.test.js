@@ -77,7 +77,7 @@ test('orange partial council source retains verified allocations and labels only
   assert.match(report.text,/Estimated total: 63 customers/);
   assert.match(report.text,/Ipswich City: 37 customers\n/);
   assert.match(report.text,/Scenic Rim Regional: 26 customers \(estimated council allocation\)/);
-  assert.match(report.text,/retained from/);
+  assert.doesNotMatch(report.text,/retained from/);
   assert.match(report.text,/current outage customer counts are verified/);
 });
 test('unavailable council feed does not hide valid current map and counts each event once',()=>{
@@ -140,10 +140,10 @@ test('Energex full-polygon fallback counts single and cross-boundary events once
   assert.deepEqual(data.crossBoundary,[{lgas:['Logan City','Scenic Rim Regional'],count:26}]);
   const lgas=['Ipswich City','Scenic Rim Regional','Logan City','Brisbane City'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
   const common={allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'};
-  const all=buildReport({...common,lgas,statewide:true});assert.match(all.text,/Total: 63 customers/);assert.match(all.text,/Ipswich City: 37 customers \(polygon-based allocation\)/);assert.match(all.text,/Logan City \/ Scenic Rim Regional: 26 customers \(combined\)/);assert.doesNotMatch(all.text,/across the provider network/);
+  const all=buildReport({...common,lgas,statewide:true});assert.match(all.text,/Total: 63 customers/);assert.match(all.text,/Ipswich City: 37 customers\n/);assert.match(all.text,/Logan City \/ Scenic Rim Regional: 26 customers\n/);assert.doesNotMatch(all.text,/across the provider network|polygon-based allocation|\(combined\)|Individual LGA customer counts/);assert.deepEqual(all.notes,[]);
   const both=buildReport({...common,lgas:lgas.slice(1,3)});assert.match(both.text,/Total: 26 customers/);
-  const part=buildReport({...common,lgas:lgas.slice(0,2)});assert.match(part.text,/Total excluding cross-boundary outages: 37 customers/);assert.match(part.text,/26 customers \(combined\).*extends beyond warning LGAs/);assert.doesNotMatch(part.text,/Total: 63 customers/);
-  const one=buildReport({...common,lgas:[lgas[1]]});assert.match(one.text,/Outage counts .* incomplete/);assert.match(one.text,/26 customers \(combined\)/);
+  const part=buildReport({...common,lgas:lgas.slice(0,2)});assert.match(part.text,/Total excluding cross-boundary outages: 37 customers/);assert.match(part.text,/26 customers — extends beyond warning LGAs/);assert.doesNotMatch(part.text,/Total: 63 customers/);
+  const one=buildReport({...common,lgas:[lgas[1]]});assert.match(one.text,/Outage counts .* incomplete/);assert.match(one.text,/26 customers — extends beyond warning LGAs/);
   const unrelated=buildReport({...common,lgas:[lgas[3]]});assert.match(unrelated.text,/No current unplanned outages reported/);assert.doesNotMatch(unrelated.text,/cross-boundary|combined|polygon-based/);
 });
 test('official allocations take precedence and invalid spatial metadata retains the existing estimate warning',()=>{
@@ -151,4 +151,13 @@ test('official allocations take precedence and invalid spatial metadata retains 
   feed.features[1].properties.lga_spatial={method:'polygon_intersection',lgas:['Scenic Rim Regional','Scenic Rim Regional Council']};
   const data=providerCouncils(m,now,feed).energex;
   assert.equal(data.verifiedCustomers,37);assert.equal(data.estimatedCustomers,26);assert.deepEqual(data.crossBoundary,[]);assert.equal(data.rows[0].label,'Ipswich City');
+});
+
+test('routine fresh retained council data and fully covered cross-boundary outages need no advisory',()=>{
+  const lgas=['Ipswich City','Logan City','Scenic Rim Regional'].map(lga=>({type:'Feature',properties:{lga},geometry:null}));
+  const powerCounts={energex:{rows:[{label:'Ipswich City',count:37,spatialCount:37,estimatedCount:0}],crossBoundary:[{lgas:['Logan City','Scenic Rim Regional'],count:26}],estimatedCustomers:0,currentAsOf:'Test'},ergon:{rows:[{label:'Ipswich City',count:2}],delayed:true,councilAsOf:'Earlier',currentAsOf:'Test'}};
+  const all=buildReport({lgas,allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Queensland',statewide:true});
+  assert.deepEqual(all.notes,[]);assert.match(all.text,/Total: 63 customers/);assert.match(all.text,/Total: 2 customers/);assert.doesNotMatch(all.text,/polygon-based|retained from|source updated|\(combined\)/);
+  const partial=buildReport({lgas:lgas.slice(0,2),allLgas:{features:lgas},powerCounts,trafficAvailable:true,asAt:'Test',scope:'Warning LGAs'});
+  assert.match(partial.text,/Total excluding cross-boundary outages: 37 customers/);assert.match(partial.text,/extends beyond warning LGAs/);assert.match(partial.notes.join(' '),/excluded from the warning-area total/);
 });

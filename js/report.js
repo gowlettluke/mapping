@@ -54,7 +54,7 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
       if(!group.count)continue;
       const names=group.lgas.map(lga=>councils.get(councilKey(lga))||lga).sort(sort);
       const known=group.lgas.every(lga=>councils.has(councilKey(lga))),inside=names.filter(lga=>selected.has(lga)).length;
-      const row={label:names.join(' / '),detail:countText(group.count)+' (combined)',count:group.count};
+      const row={label:names.join(' / '),detail:countText(group.count),count:group.count};
       if(statewide||known&&inside===names.length)combined.push(row);
       else if(inside)partial.push({...row,detail:row.detail+' — extends beyond warning LGAs; individual counts unavailable'});
       else if(!known)unknownCross.push(row);
@@ -63,16 +63,14 @@ export function buildReport({lgas,allLgas,powerCounts,roads=[],trafficAvailable,
     const uncertain=Boolean(data.estimatedCustomers)&&!statewide,excluded=partial.length||unknownCross.length;
     const summary=rows.length||combined.length?`${uncertain?'Estimated total':'Total'}${excluded?' excluding cross-boundary outages':''}: ${countText(total)}.`:unassigned||uncertain||excluded?`Outage counts for ${areaLabel} are incomplete.`:`No current unplanned outages reported in ${areaLabel}.`;
     const qualifications=[];
-    if(combined.length||partial.length)qualifications.push('Individual LGA customer counts for combined cross-boundary outages are unavailable.');
     if(partial.length)qualifications.push('Cross-boundary outages extending outside the warning LGAs are excluded from the warning-area total.');
     if(unknownCross.length)qualifications.push(countText(unknownCross.reduce((sum,row)=>sum+row.count,0))+' in cross-boundary outages with unmatched LGA names; warning-area counts may be incomplete.');
     if(data.estimatedCustomers)qualifications.push(`${countText(data.estimatedCustomers)} across the provider network have location-based council estimates; current outage customer counts are verified, but allocations may cross council boundaries.`);
-    if(data.delayed)qualifications.push('Verified council allocations retained from '+data.councilAsOf+'.');
     if(data.locationsUnavailable)qualifications.push('Map locations unavailable; current counts are from the verified provider text feed.');
-    if(data.currentAsOf&&(data.estimatedCustomers||data.delayed||data.locationsUnavailable||combined.length||partial.length||unknownCross.length))qualifications.push('Current outage source updated '+data.currentAsOf+'.');
+    if(data.currentAsOf&&qualifications.length)qualifications.push('Current outage source updated '+data.currentAsOf+'.');
     caveat=[caveat,...qualifications].filter(Boolean).join(' ');
     if(qualifications.length)notes.push(name+': '+qualifications.join(' '));
-    sections.push({heading:'Power outages - '+name,summary,rows:[...rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')+(row.spatialCount?(row.spatialCount===row.count?' (polygon-based allocation)':' (includes '+countText(row.spatialCount)+' allocated by polygon)'):'')})),...combined.map(({label,detail})=>({label,detail})),...partial.map(({label,detail})=>({label,detail}))],caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
+    sections.push({heading:'Power outages - '+name,summary,rows:[...rows.map(row=>({label:row.label,detail:countText(row.count)+(row.estimatedCount?(row.estimatedCount===row.count?' (estimated council allocation)':' (includes '+countText(row.estimatedCount)+' with estimated council allocation)'):'')})),...combined.map(({label,detail})=>({label,detail})),...partial.map(({label,detail})=>({label,detail}))],caveat,link:LINKS[code],linkLabel:name+' Outage Finder'});
   }
   const major=new Set(majorNames.map(roadKey)),roadGroups=new Map(),roadEvents=new Map();
   for(const r of trafficAvailable&&majorAvailable?roads:[]){if(r.condition!=='closed'||!major.has(roadKey(r.name)))continue;const id=r.id??JSON.stringify([r.geometry,r.name,r.location,r.locality]);if(roadEvents.has(id))roadEvents.get(id).geometries.push(r.geometry);else roadEvents.set(id,{...r,geometries:[r.geometry]});}
