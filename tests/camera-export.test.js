@@ -53,23 +53,41 @@ test('DisasterWatch accepts public camera stills with encoded spaces and numeric
     saltGully.replace('.jpeg','.html'),saltGully.replace('Salt','../Salt')
   ])assert.equal(publicCameraImageType(bad),null,bad);
 });
-test('Salt Gully Crossing survives a browser fetch failure but an explicit refusal stays excluded',async t=>{
-  const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});
-  const s=service(),connection={cameraImage:(url,signal)=>renderCameraPrintImage({
-    url,signal,printTask:task,request:s.request,dimensions:async()=>[320,240]
-  })};
-  const cameras=[camera('Salt Gully Crossing',saltGully)];
-  globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};
-  const result=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
-  assert.equal(result.recovered,1);
-  assert.equal(result.unavailable,0);
-  assert.equal(result.included[0].camera.url,saltGully);
-  assert.equal(result.included[0].photo.capturedAt,null);
-  const map=JSON.parse(s.calls[1].options.query.Web_Map_as_JSON);
-  assert.equal(map.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol.url,saltGully);
-  const before=s.calls.length;
-  globalThis.fetch=async()=>new Response('Forbidden',{status:403});
-  const refused=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
-  assert.equal(refused.failures.source,1);
-  assert.equal(s.calls.length,before);
+
+const warrillCreek='https://portal.sightmaster.com.au/latest/4934';
+test('Sightmaster fallback accepts only unsigned HTTPS latest-image URLs with a numeric camera ID',()=>{
+  assert.equal(publicCameraImageType(warrillCreek),'image/jpeg');
+  assert.equal(publicCameraImageType(warrillCreek.replace('4934','123')),'image/jpeg');
+  for(const bad of [
+    warrillCreek+'?token=secret',warrillCreek+'#fragment',warrillCreek.replace('https:','http:'),
+    warrillCreek.replace('https://','https://user:pass@'),warrillCreek.replace('.au/','.au:8080/'),
+    warrillCreek.replace('.au/','.au.example/'),warrillCreek.replace('latest','private'),
+    warrillCreek.replace('4934',''),warrillCreek+'a',warrillCreek+'.jpg',warrillCreek+'/extra',
+    warrillCreek+'%2Fextra',warrillCreek.replace('4934','%34%39%33%34')
+  ])assert.equal(publicCameraImageType(bad),null,bad);
 });
+
+for(const [name,address] of [['Salt Gully Crossing',saltGully],['Warrill Creek',warrillCreek]]){
+  test(name+' survives a browser fetch failure but an explicit refusal stays excluded',async t=>{
+    const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});
+    const s=service(),connection={cameraImage:(url,signal)=>renderCameraPrintImage({
+      url,signal,printTask:task,request:s.request,dimensions:async()=>[320,240]
+    })};
+    const cameras=[camera(name,address)];
+    globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};
+    const result=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
+    assert.equal(result.recovered,1);
+    assert.equal(result.unavailable,0);
+    assert.equal(result.included[0].camera.url,address);
+    assert.equal(result.included[0].photo.capturedAt,null);
+    const map=JSON.parse(s.calls[1].options.query.Web_Map_as_JSON);
+    const symbol=map.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol;
+    assert.equal(symbol.url,address);
+    assert.equal(symbol.contentType,'image/jpeg');
+    const before=s.calls.length;
+    globalThis.fetch=async()=>new Response('Forbidden',{status:403});
+    const refused=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
+    assert.equal(refused.failures.source,1);
+    assert.equal(s.calls.length,before);
+  });
+}

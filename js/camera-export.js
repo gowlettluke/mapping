@@ -8,6 +8,8 @@ export function publicCameraImageType(raw){
   try{
     const url=new URL(raw);
     if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash)return null;
+    // Sightmaster serves the latest still without a file extension.
+    if(url.hostname==='portal.sightmaster.com.au'&&/^\/latest\/\d+$/.test(url.pathname))return 'image/jpeg';
     const traffic=url.hostname==='cameras.qldtraffic.qld.gov.au'&&/^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.(?:jpe?g|png)$/i.test(url.pathname);
     const disasterWatch=url.hostname==='public.disasterwatch-iotp.com.au'&&
       url.pathname.startsWith('/prospectpublicimages/')&&
