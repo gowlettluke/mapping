@@ -52,6 +52,15 @@ function nearby([x,y],[lon,lat]){
   const east=(x-lon)*Math.cos(lat*Math.PI/180);
   return Math.hypot(east,y-lat)*111320<=75;
 }
+// Confirmed mirror at Boonah. The council's URL spells Gully differently
+// and SEQ Weather appends the street and town. Never strip arbitrary suffixes
+// across the catalogue: they can identify different views of a crossing.
+function sameView(original,seq,name){
+  if(original.name===name&&nearby(original.camera.point,seq.point))return true;
+  if(seq.id!=='seq:fetch_15'||name!=='salt gulley crossing macquarie st boonah')return false;
+  if(original.camera.url==='https://public.disasterwatch-iotp.com.au/prospectpublicimages/1545/Salt%20Gully%20Crossing.jpeg')return true;
+  return original.camera.source==='flood'&&/^salt gulle?y crossing$/.test(original.name)&&nearby(original.camera.point,seq.point);
+}
 export function removeSeqMirrors(rows){
   const cameras=rows.map(cameraTitle);
   const originals=cameras.filter(c=>c.source!=='seq').map(camera=>({camera,name:viewName(camera.name)}));
@@ -59,7 +68,7 @@ export function removeSeqMirrors(rows){
   const kept=cameras.filter(c=>{
     if(c.source!=='seq')return true;
     const name=viewName(c.name);
-    const match=name&&originals.find(o=>o.name===name&&nearby(o.camera.point,c.point)&&!mirrors.has(o.camera));
+    const match=name&&originals.find(o=>!mirrors.has(o.camera)&&sameView(o,c,name));
     if(!match)return true;
     mirrors.set(match.camera,c);
     return false;

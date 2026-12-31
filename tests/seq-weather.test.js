@@ -158,3 +158,23 @@ test('titles omit council catalogue codes while retaining street numbers, distan
   assert.deepEqual(titles,['Bridge Road · view 2','River Road #2',...names.slice(2)]);
   assert.equal(rows[0].name,names[0]);
 });
+
+test('Boonah lists Salt Gulley once, keeping the SEQ Weather image as a backup',async t=>{
+  const salt=views.find(c=>c.id==='seq:fetch_15');
+  const council='https://public.disasterwatch-iotp.com.au/prospectpublicimages/1545/Salt%20Gully%20Crossing.jpeg';
+  const feature={geometry:{type:'Point',coordinates:[152.6888,-27.9968]},properties:{Location_Name:'Salt Gulley Crossing',image_url:council}};
+  const arcgis={cameraCollections:async()=>[{key:'flood',label:'Queensland flood cameras',collection:{features:[feature]}}]};
+  feed(t,catalogue);
+  const {cameras}=await discoverCameras(arcgis,[mask([152.687,-27.998,152.690,-27.995])]);
+  assert.equal(cameras.length,1);
+  assert.equal(cameras[0].name,'Salt Gulley Crossing');
+  assert.equal(cameras[0].url,council);
+  assert.deepEqual(cameras[0].seqMirror,salt);
+  const original={...cameras[0],seqMirror:undefined};
+  const moved={...original,point:[152.690,-27.9968]};
+  assert.equal(removeSeqMirrors([moved,salt]).length,1);
+  assert.equal(removeSeqMirrors([{...moved,url:'https://example.org/other.jpg'},salt]).length,2);
+  assert.equal(removeSeqMirrors([{...original,name:'Salt Gulley Crossing - West',url:'https://example.org/west.jpg'},salt]).length,2);
+  assert.equal(removeSeqMirrors([{...original,name:'Salt Gully Crossing',url:'https://example.org/replacement.jpg'},salt]).length,1);
+  assert.deepEqual(removeSeqMirrors([salt]),[salt]);
+});
