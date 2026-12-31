@@ -17,10 +17,31 @@ export function normaliseCameras(payload,source,label){const rows=Array.isArray(
       name:baseName+(p._camera_view?' · '+clean(p._camera_view):links.length>1?' · view '+(i+1):''),point,url:image.url,capturedAt:captureTime(p)}));
   }).filter(c=>c.url&&c.point.length>=2&&c.point.every(Number.isFinite)&&Math.abs(c.point[0])<=180&&Math.abs(c.point[1])<=90);
 }
-export function selectCameras(cameras,masks){const seen=new Set();return cameras.filter(c=>{
-  if(!masks.some(mask=>maskContains(mask,c.point)))return false;const u=new URL(c.url);for(const k of ['_','timestamp','cacheBust'])u.searchParams.delete(k);const key=u.href;
-  if(seen.has(key))return false;seen.add(key);return true;
-}).sort((a,b)=>a.sourceLabel.localeCompare(b.sourceLabel)||a.name.localeCompare(b.name));}
+// Compare links without changing the URL used to request or credit the image.
+// Keep camera/view identifiers and reserved characters such as encoded slashes.
+function cameraLinkKey(address){
+  const url=new URL(address);
+  url.hash='';
+  for(const key of [...url.searchParams.keys()]){
+    if(/^(?:_|timestamp|cachebust)$/i.test(key))url.searchParams.delete(key);
+  }
+  url.searchParams.sort();
+  url.pathname=url.pathname.replace(/%[0-9a-f]{2}/gi,escape=>{
+    const char=String.fromCharCode(parseInt(escape.slice(1),16));
+    return /[a-z0-9._~-]/i.test(char)?char:escape.toUpperCase();
+  });
+  return url.href;
+}
+export function selectCameras(cameras,masks){
+  const seen=new Set();
+  return cameras.filter(c=>{
+    if(!masks.some(mask=>maskContains(mask,c.point)))return false;
+    const key=cameraLinkKey(c.url);
+    if(seen.has(key))return false;
+    seen.add(key);
+    return true;
+  }).sort((a,b)=>a.sourceLabel.localeCompare(b.sourceLabel)||a.name.localeCompare(b.name));
+}
 export async function discoverCameras(connection,masks,signal){
   checkAbort(signal);
   const notices=[];
@@ -56,6 +77,21 @@ export function filterCameraPhotos(cameras,{filter,profile='thunderstorm',now=Da
   const selected=normalisePhotoFilter(filter,profile);let stale=0,unverified=0;const included=cameras.filter(camera=>{const result=photoEligibility(camera,now,selected);if(!result.included){if(result.reason==='stale')stale++;else unverified++;}return result.included;});
   return {cameras:included,stale,unverified,filter:selected};
 }
+// Compare the exact JPEG that will be embedded. Do this after filters and
+// retrieval so a failed mirror never removes a working view. Keep display order.
+function uniquePhotos(results){
+  const best=new Map();
+  const rank=r=>(r.photo.capturedAt?2:0)+(r.camera.source==='seq'?0:1);
+  let duplicates=0;
+  for(const entry of results){
+    if(!entry.photo)continue;
+    const key=entry.photo.data,previous=best.get(key);
+    if(previous)duplicates++;
+    if(!previous||rank(entry)>rank(previous))best.set(key,entry);
+  }
+  const included=results.filter(r=>r.photo&&best.get(r.photo.data)===r);
+  return {included,duplicates,recovered:included.filter(r=>r.route==='print').length};
+}
 export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter}={}){
   checkAbort(signal);const selected=normalisePhotoFilter(filter,profile);
   let completed=0;const results=await pooled(cameras,4,async camera=>{checkAbort(signal);const eligibility=photoEligibility(camera,now,selected);if(!eligibility.included){onProgress(++completed,cameras.length);return {camera,excluded:eligibility.reason};}
@@ -81,7 +117,7 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
     }catch(error){checkAbort(signal);return {camera,excluded:'unavailable',failure};}
     finally{image?.close?.();onProgress(++completed,cameras.length);}
   });
-  return {included:results.filter(r=>r.photo),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,recovered:results.filter(r=>r.route==='print'&&r.photo).length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};
+  return {...uniquePhotos(results),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};
 }
 export function markerPositions(points,width,height,spacing=28){const placed=[];for(const [ax,ay] of points){let picked=null;
   for(let attempt=0;attempt<4000;attempt++){const angle=attempt*2.39996323,r=attempt?spacing*.6*Math.sqrt(attempt):0,x=Math.max(16,Math.min(width-16,ax+Math.cos(angle)*r)),y=Math.max(16,Math.min(height-16,ay+Math.sin(angle)*r));if(!placed.some(p=>Math.hypot(p[0]-x,p[1]-y)<spacing)){picked=[x,y];break;}}
