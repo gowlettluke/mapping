@@ -178,3 +178,44 @@ test('Boonah lists Salt Gulley once, keeping the SEQ Weather image as a backup',
   assert.equal(removeSeqMirrors([{...original,name:'Salt Gully Crossing',url:'https://example.org/replacement.jpg'},salt]).length,1);
   assert.deepEqual(removeSeqMirrors([salt]),[salt]);
 });
+
+test('a longer location label matches either way within 75 m and retains a usable backup',()=>{
+  const short='King John Creek';
+  const long='King John Creek - Caboolture Beachmere Road, Beachmere';
+  const point=[153,-27.5];
+  const arc={...camera,source:'flood',id:'arc:1',url:'https://example.org/road.jpg',point};
+  for(const [a,b] of [[short,long],[long,short],['Bielefeld Bridge','Bielefeld Bridge, Marburg'],
+    ['1.02 Kilmoylar Rd Bridge','Kilmoylar Road Bridge (Riverbend)'],['Camp Cable Rd Jimboomba','Camp Cable Road']]){
+    const original={...arc,name:a};
+    const seq={...camera,name:b,point:[153,point[1]+74/111320]};
+    for(const rows of [[original,seq],[seq,original]]){
+      const result=removeSeqMirrors(rows);
+      assert.equal(result.length,1,a+' / '+b);
+      assert.equal(result[0].id,arc.id);
+      assert.equal(result[0].seqMirror.url,seq.url);
+    }
+    assert.equal(removeSeqMirrors([original,{...seq,point:[153,point[1]+76/111320]}]).length,2);
+  }
+});
+test('extended names never swallow separate directions, numbers, angles or nearby road low points',()=>{
+  const original={...camera,source:'flood',name:'Kings Bridge'};
+  for(const suffix of [' #2',' - Boonah #2',' · view 2',' - Camera B',' - A',' - North West',' - E',' - NE',
+    ' - southbound',' - Upstream',' - Downstream',' - Looking towards Ipswich',' - Approach',' - Road Low Point',
+    ' - Alternate angle',' - Left',' - 3','water Road']){
+    const seq={...camera,name:original.name+suffix};
+    assert.equal(removeSeqMirrors([original,seq]).length,2,suffix);
+    assert.equal(removeSeqMirrors([{...original,name:seq.name},{...seq,name:original.name}]).length,2,suffix);
+  }
+});
+test('exact mirrors win before extensions and ambiguous nearby extensions remain separate',()=>{
+  const original={...camera,source:'flood',id:'a',name:'Sandy Creek'};
+  const first={...camera,id:'s1',name:'Sandy Creek - Alice Road'};
+  const second={...camera,id:'s2',name:'Sandy Creek - Bob Road'};
+  const exact={...camera,id:'s3',name:'Sandy Ck'};
+  assert.equal(removeSeqMirrors([original,first,second]).length,3);
+  assert.equal(removeSeqMirrors([{...first,source:'flood'},{...second,source:'tmr'},exact]).length,3);
+  const result=removeSeqMirrors([original,first,exact]);
+  assert.equal(result.length,2);
+  assert.equal(result[0].seqMirror.id,'s3');
+  assert.equal(result[1].id,'s1');
+});

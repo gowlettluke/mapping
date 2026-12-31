@@ -53,26 +53,49 @@ function nearby([x,y],[lon,lat]){
   return Math.hypot(east,y-lat)*111320<=75;
 }
 // Confirmed mirror at Boonah. The council's URL spells Gully differently
-// and SEQ Weather appends the street and town. Never strip arbitrary suffixes
-// across the catalogue: they can identify different views of a crossing.
-function sameView(original,seq,name){
+// and SEQ Weather appends the street and town. Prefer this known pair.
+function exactView(original,seq,name){
   if(original.name===name&&nearby(original.camera.point,seq.point))return true;
   if(seq.id!=='seq:fetch_15'||name!=='salt gulley crossing macquarie st boonah')return false;
   if(original.camera.url==='https://public.disasterwatch-iotp.com.au/prospectpublicimages/1545/Salt%20Gully%20Crossing.jpeg')return true;
   return original.camera.source==='flood'&&/^salt gulle?y crossing$/.test(original.name)&&nearby(original.camera.point,seq.point);
 }
+// A name can finish with an address or locality. Extra view details instead
+// identify another camera, even when the coordinates are identical.
+const direction=/\b(?:north|south|east|west|northeast|northwest|southeast|southwest|n|s|e|w|ne|nw|se|sw|nne|nnw|sse|ssw|ene|ese|wnw|wsw)(?:bound|ern|wards?)?\b|\b[nesw]b\b/;
+const viewDetail=/^[a-z]$|\d|\b(?:view\w*|angle|cam|camera|lens|ptz|zoom|panorama|alternate|alternative|left|right|front|rear|uphill|downhill|outgoing|incoming|reverse|opposite|side|upstream|downstream|inbound|outbound|looking|facing|towards?|approach\w*|departure|lane|upper|lower|low point|high point|entry|exit)\b/;
+function extendedLocation(a,b){
+  const [short,long]=a.length<=b.length?[a,b]:[b,a];
+  if(!short.includes(' ')||!long.startsWith(short+' '))return false;
+  const extra=long.slice(short.length+1);
+  return !direction.test(extra)&&!viewDetail.test(extra);
+}
+
 export function removeSeqMirrors(rows){
   const cameras=rows.map(cameraTitle);
   const originals=cameras.filter(c=>c.source!=='seq').map(camera=>({camera,name:viewName(camera.name)}));
-  const mirrors=new Map();
-  const kept=cameras.filter(c=>{
-    if(c.source!=='seq')return true;
-    const name=viewName(c.name);
-    const match=name&&originals.find(o=>!mirrors.has(o.camera)&&sameView(o,c,name));
-    if(!match)return true;
-    mirrors.set(match.camera,c);
-    return false;
-  });
-  // Keep an in-scope alternate for PDF retrieval without a second list entry.
-  return kept.map(c=>mirrors.has(c)?{...c,seqMirror:mirrors.get(c)}:c);
+  const mirrors=new Map(),hidden=new Set();
+  function pair(camera,seq){
+    mirrors.set(camera,seq);
+    hidden.add(seq);
+  }
+  // Reserve exact matches before considering any shortened names.
+  const remaining=[];
+  for(const seq of cameras){
+    if(seq.source!=='seq')continue;
+    const name=viewName(seq.name);
+    if(!name)continue;
+    const match=originals.find(o=>!mirrors.has(o.camera)&&exactView(o,seq,name));
+    if(match)pair(match.camera,seq);
+    else remaining.push({seq,name});
+  }
+  // Only merge extensions when both records have a single possible partner.
+  const matches=new Map(),counts=new Map();
+  for(const {seq,name} of remaining){
+    const candidates=originals.filter(o=>!mirrors.has(o.camera)&&nearby(o.camera.point,seq.point)&&extendedLocation(o.name,name));
+    for(const {camera} of candidates)counts.set(camera,(counts.get(camera)||0)+1);
+    if(candidates.length===1)matches.set(seq,candidates[0].camera);
+  }
+  for(const [seq,camera] of matches)if(counts.get(camera)===1)pair(camera,seq);
+  return cameras.filter(c=>!hidden.has(c)).map(c=>mirrors.has(c)?{...c,seqMirror:mirrors.get(c)}:c);
 }
