@@ -2,12 +2,17 @@ import {checkAbort} from './utils.js';
 import {graphDimensions} from './graph-export.js';
 import {renderWebMapPrintImage} from './wms.js';
 
-// Only public QLDTraffic still images, never private cameras, signed URLs,
-// arbitrary hosts, credentials, or query strings, go to the organisation print task.
+// Only these public still-image paths may go to the organisation print task.
+// DisasterWatch site names can contain spaces. Do not decode path separators.
 export function publicCameraImageType(raw){
   try{
     const url=new URL(raw);
-    if(url.protocol!=='https:'||url.hostname!=='cameras.qldtraffic.qld.gov.au'||url.username||url.password||url.port||url.search||url.hash||!/^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.(?:jpe?g|png)$/i.test(url.pathname))return null;
+    if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash)return null;
+    const traffic=url.hostname==='cameras.qldtraffic.qld.gov.au'&&/^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.(?:jpe?g|png)$/i.test(url.pathname);
+    const disasterWatch=url.hostname==='public.disasterwatch-iotp.com.au'&&
+      url.pathname.startsWith('/prospectpublicimages/')&&
+      /^\/\d+\/[a-z0-9](?:[a-z0-9_.()-]|%20)*\.(?:jpe?g|png)$/i.test(url.pathname.slice('/prospectpublicimages'.length));
+    if(!traffic&&!disasterWatch)return null;
     return /\.png$/i.test(url.pathname)?'image/png':'image/jpeg';
   }catch{return null;}
 }

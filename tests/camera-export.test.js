@@ -9,7 +9,7 @@ const metadata={executionType:'esriExecutionTypeSynchronous',parameters:[{name:'
 function factory(width,height){const c={width,height,data:new Uint8ClampedArray(width*height*4).fill(255),toDataURL:()=> 'data:image/jpeg;base64,c3ludGhldGlj'};c.getContext=()=>({fillRect(){},drawImage(source){if(source.data)c.data.set(source.data);},getImageData:()=>({data:c.data})});return c;}
 setCanvasFactory(factory);
 function service(blank=false){const calls=[],source=factory(320,240);if(!blank)for(let i=0;i<source.data.length;i+=4){source.data[i]=10;source.data[i+1]=i%251;source.data[i+2]=20;}source.close=()=>{};return {calls,request:async(address,options)=>{calls.push({address,options});assert.equal(options.authMode,'no-prompt');if(address===task)return {data:metadata};if(address===task+'/execute')return {data:{results:[{dataType:'GPDataFile',value:{url:'https://print.example/photo.png'}}]}};assert.equal(address,'https://print.example/photo.png');return {data:source};}};}
-test('only public HTTPS QLDTraffic still images may use print fallback',()=>{
+test('QLDTraffic print fallback remains limited to public HTTPS still images',()=>{
   assert.equal(publicCameraImageType(url),'image/jpeg');assert.equal(publicCameraImageType(url.replace('.jpg','.png')),'image/png');
   for(const bad of [url+'?token=secret',url+'#x',url.replace('https:','http:'),url.replace('qld.gov.au','qld.gov.au.evil.example'),url.replace('https://','https://user:pass@'),url.replace('.jpg','.html'),'https://private.example/camera.jpg'])assert.equal(publicCameraImageType(bad),null);
   const {width,height,webMap}=cameraPrintMap(url,320,240),symbol=webMap.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol;
@@ -38,4 +38,38 @@ test('print failure remains an omission and direct retrieval does not call fallb
   const old={fetch:globalThis.fetch,createImageBitmap:globalThis.createImageBitmap};t.after(()=>Object.assign(globalThis,old));let count=0;const connection={cameraImage:async()=>{count++;throw new Error('print failed');}};
   globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};const failed=await retrievePhotos([camera('failed')],{connection,filter:'all'});assert.equal(failed.failures.fallback,1);assert.equal(failed.included.length,0);
   globalThis.fetch=async()=>new Response('image');globalThis.createImageBitmap=async()=>factory(320,240);const direct=await retrievePhotos([camera('direct')],{connection,filter:'all'});assert.equal(direct.included.length,1);assert.equal(direct.recovered,0);assert.equal(count,1);
+});
+
+const saltGully='https://public.disasterwatch-iotp.com.au/prospectpublicimages/1545/Salt%20Gully%20Crossing.jpeg';
+test('DisasterWatch accepts public camera stills with encoded spaces and numeric site IDs only',()=>{
+  assert.equal(publicCameraImageType(saltGully),'image/jpeg');
+  assert.equal(publicCameraImageType(saltGully.replace('1545/Salt%20Gully%20Crossing.jpeg','42/Bridge_2-North.PNG')),'image/png');
+  for(const bad of [
+    saltGully+'?token=secret',saltGully+'#fragment',saltGully.replace('https:','http:'),
+    saltGully.replace('https://','https://user:pass@'),saltGully.replace('.au/','.au:8080/'),
+    saltGully.replace('.au/','.au.example/'),saltGully.replace('prospectpublicimages','private'),
+    saltGully.replace('1545','other'),saltGully.replace('1545','1545/subfolder'),
+    saltGully.replace('%20','%2F'),saltGully.replace('%20','%252f'),saltGully.replace('%20','%3F'),
+    saltGully.replace('.jpeg','.html'),saltGully.replace('Salt','../Salt')
+  ])assert.equal(publicCameraImageType(bad),null,bad);
+});
+test('Salt Gully Crossing survives a browser fetch failure but an explicit refusal stays excluded',async t=>{
+  const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});
+  const s=service(),connection={cameraImage:(url,signal)=>renderCameraPrintImage({
+    url,signal,printTask:task,request:s.request,dimensions:async()=>[320,240]
+  })};
+  const cameras=[camera('Salt Gully Crossing',saltGully)];
+  globalThis.fetch=async()=>{throw new TypeError('Failed to fetch');};
+  const result=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
+  assert.equal(result.recovered,1);
+  assert.equal(result.unavailable,0);
+  assert.equal(result.included[0].camera.url,saltGully);
+  assert.equal(result.included[0].photo.capturedAt,null);
+  const map=JSON.parse(s.calls[1].options.query.Web_Map_as_JSON);
+  assert.equal(map.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol.url,saltGully);
+  const before=s.calls.length;
+  globalThis.fetch=async()=>new Response('Forbidden',{status:403});
+  const refused=await retrievePhotos(cameras,{connection,profile:'flooding',filter:'all'});
+  assert.equal(refused.failures.source,1);
+  assert.equal(s.calls.length,before);
 });
