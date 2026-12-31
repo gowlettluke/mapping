@@ -2,6 +2,9 @@ import {checkAbort} from './utils.js';
 import {graphDimensions} from './graph-export.js';
 import {renderWebMapPrintImage} from './wms.js';
 
+// QLDTraffic API specification v1.10 section 4.8 uses this CDN for flood images.
+export const tmrFloodHost='d1synbbfyqh5q5.cloudfront.net';
+
 // Only these public still-image paths may go to the organisation print task.
 // DisasterWatch site names can contain spaces. Do not decode path separators.
 export function publicCameraImageType(raw){
@@ -10,6 +13,7 @@ export function publicCameraImageType(raw){
     if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash)return null;
     // Sightmaster serves the latest still without a file extension.
     if(url.hostname==='portal.sightmaster.com.au'&&/^\/latest\/\d+$/.test(url.pathname))return 'image/jpeg';
+    if(url.hostname===tmrFloodHost&&/^\/Flood_Cameras\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.jpe?g$/i.test(url.pathname))return 'image/jpeg';
     const traffic=url.hostname==='cameras.qldtraffic.qld.gov.au'&&/^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.(?:jpe?g|png)$/i.test(url.pathname);
     const disasterWatch=url.hostname==='public.disasterwatch-iotp.com.au'&&
       url.pathname.startsWith('/prospectpublicimages/')&&

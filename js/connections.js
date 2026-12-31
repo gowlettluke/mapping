@@ -1,7 +1,7 @@
 import {CONFIG} from '../config.js';
 import {json,isCollection,checkAbort,abortError,pooled,errorText} from './utils.js';
 import {lgas,locator,majorNames} from './sources.js';
-import {normaliseCameras} from './cameras.js';
+import {normaliseCameras,tmrFloodCameras} from './cameras.js';
 import {powerHealth} from './report.js';
 import {providerCouncils} from './council-counts.js';
 import {floodReference} from './flood-references.js';
@@ -15,7 +15,7 @@ export const FEEDS=[
   {id:'roads',label:'QLDTraffic events'},{id:'majorRoads',label:'Major-road classification'},
   {id:'locator',label:'Queensland locator'},{id:'coast',label:'Queensland coastline'},
   {id:'border',label:'State border'},{id:'basemap',label:'Topographic basemap'},
-  {id:'trafficCameras',label:'TMR traffic cameras'},
+  {id:'trafficCameras',label:'TMR traffic cameras'},{id:'floodCameras',label:'TMR flood cameras'},
   ...CONFIG.arcgis.cameras.map(s=>({id:'camera-'+s.key,label:s.label})),
   {id:'districts',label:'Disaster districts'},
   {id:'floodWarnings',label:'Flood warning catchment names'},
@@ -67,6 +67,7 @@ export async function checkLayerConnections(connection,{warningId,radarId,signal
     {id:'border',run:s=>countLayer(src.border,s)},
     {id:'basemap',run:async s=>{const d=await json(src.topoMetadata+'?f=json',{signal:s});if(!d.tileInfo)throw new Error('Basemap tile service metadata unavailable');return 'Tile service connected; tiles load during generation';}},
     {id:'trafficCameras',run:async s=>{try{normaliseCameras(await json(src.trafficCameras,{signal:s,timeout:12000}),'tmr','TMR');return 'Camera list connected; photographs load on request';}catch(error){checkAbort(s);await countLayer(src.cameraFallback,s);return 'Fallback camera list connected; photographs load on request';}}},
+    {id:'floodCameras',run:async s=>{const views=await tmrFloodCameras(s);return 'Statewide list connected · '+views.length+' image views before warning selection and deduplication';}},
     ...CONFIG.arcgis.cameras.map(spec=>({id:'camera-'+spec.key,run:async s=>{const cameras=await connection.probeFeature(spec,s),views=normaliseCameras(cameras,spec.key,spec.label);if(cameras.features.length&&!views.length)throw new Error('Camera source returned no usable image links and point locations.');return 'Camera list connected · '+views.length+' image views; photos load on request';}})),
     {id:'districts',run:async s=>{await connection.probeFeature(CONFIG.arcgis.districts,s);return 'Authenticated district layer connected';}},
     {id:'gauges',timeout:60000,run:async s=>{const gauges=normaliseGauges(await connection.gaugeCollection(s));return 'Gauge list connected · '+gauges.length+' stations; graphs load on request';}},

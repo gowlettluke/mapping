@@ -3,7 +3,7 @@ import {json,request,imageFromBlob,canvas,clean,verifiedTime,checkAbort,pooled,e
 import {queryArcgis} from './sources.js';
 import {maskContains} from './raster.js';
 import {safeImageUrl,cameraImageLinks} from './camera-images.js';
-import {publicCameraImageType} from './camera-export.js';
+import {publicCameraImageType,tmrFloodHost} from './camera-export.js';
 const captureKeys=new Set(['imagecapturedat','imagecapturetime','photocapturedat','photocapturetime','phototakenat','imageexifdatetimeoriginal']);
 export function captureTime(props){for(const [key,value] of Object.entries(props||{}))if(captureKeys.has(key.toLowerCase().replace(/[^a-z0-9]/g,'')))return verifiedTime(value);return null;}
 export const safeUrl=safeImageUrl;
@@ -16,15 +16,54 @@ export function normaliseCameras(payload,source,label){const rows=Array.isArray(
       name:baseName+(p._camera_view?' · '+clean(p._camera_view):links.length>1?' · view '+(i+1):''),point,url:image.url,capturedAt:captureTime(p)}));
   }).filter(c=>c.url&&c.point.length>=2&&c.point.every(Number.isFinite)&&Math.abs(c.point[0])<=180&&Math.abs(c.point[1])<=90);
 }
+// A flood camera's properties.url is its metadata endpoint, never a still.
+export async function tmrFloodCameras(signal){
+  const data=await json(CONFIG.publicSources.floodCameras,{signal,timeout:12000});
+  const features=Array.isArray(data)?data:data?.features??data?.floodcams;
+  if(!Array.isArray(features))throw new Error('Unexpected flood camera format');
+  const points=features.filter(f=>{
+    const point=f?.geometry?.coordinates, url=safeImageUrl(f?.properties?.image_url);
+    return f?.geometry?.type==='Point'&&Array.isArray(point)&&point.length>=2&&
+      point.every(Number.isFinite)&&url.startsWith('https://')&&new URL(url).hostname!=='api.qldtraffic.qld.gov.au';
+  });
+  const rows=normaliseCameras(points,'tmr-flood','TMR flood cameras');
+  if(!rows.length)throw new Error('No usable flood camera locations and images');
+  return rows;
+}
+function cameraKey(address){
+  const u=new URL(address);
+  for(const k of ['_','timestamp','cacheBust'])u.searchParams.delete(k);
+  u.hash='';
+  // One TMR still can appear under the CDN and the public camera hostname.
+  // Keep different views at a single bridge, even at identical coordinates.
+  if(u.hostname===tmrFloodHost&&u.pathname.startsWith('/Flood_Cameras/'))u.hostname='cameras.qldtraffic.qld.gov.au';
+  return u.href;
+}
 export function selectCameras(cameras,masks){const seen=new Set();return cameras.filter(c=>{
-  if(!masks.some(mask=>maskContains(mask,c.point)))return false;const u=new URL(c.url);for(const k of ['_','timestamp','cacheBust'])u.searchParams.delete(k);const key=u.href;
+  if(!masks.some(mask=>maskContains(mask,c.point)))return false;
+  const key=cameraKey(c.url);
   if(seen.has(key))return false;seen.add(key);return true;
 }).sort((a,b)=>a.sourceLabel.localeCompare(b.sourceLabel)||a.name.localeCompare(b.name));}
-export async function discoverCameras(connection,masks,signal){const collections=await connection.cameraCollections(signal),notices=[];let publicRows=[];
-  try{publicRows=normaliseCameras(await json(CONFIG.publicSources.trafficCameras,{signal,timeout:12000}),'tmr','TMR traffic cameras');}
-  catch{try{publicRows=normaliseCameras(await queryArcgis(CONFIG.publicSources.cameraFallback,{signal}),'tmr','TMR traffic cameras');}catch(e){notices.push('TMR traffic cameras: '+errorText(e));}}
-  const rows=[...publicRows];for(const c of collections){if(c.error){notices.push(c.label+': '+errorText(c.error));continue;}try{rows.push(...normaliseCameras(c.collection,c.key,c.label));}catch(e){notices.push(errorText(e));}}
-  return {cameras:selectCameras(rows,masks),notices};
+async function trafficCameraRows(signal,notices){
+  try{return normaliseCameras(await json(CONFIG.publicSources.trafficCameras,{signal,timeout:12000}),'tmr','TMR traffic cameras');}
+  catch{checkAbort(signal);try{return normaliseCameras(await queryArcgis(CONFIG.publicSources.cameraFallback,{signal}),'tmr','TMR traffic cameras');}
+    catch(e){checkAbort(signal);notices.push('TMR traffic cameras: '+errorText(e));return [];}}
+}
+export async function discoverCameras(connection,masks,signal){
+  checkAbort(signal);
+  const notices=[];
+  const [collections,rows,flood]=await Promise.all([
+    connection.cameraCollections(signal),trafficCameraRows(signal,notices),
+    tmrFloodCameras(signal).catch(()=>{checkAbort(signal);notices.push('TMR flood cameras unavailable.');return [];})
+  ]);
+  checkAbort(signal);
+  for(const c of collections){if(c.error){notices.push(c.label+': '+errorText(c.error));continue;}try{rows.push(...normaliseCameras(c.collection,c.key,c.label));}catch(e){notices.push(errorText(e));}}
+  const cameras=selectCameras(rows.concat(flood),masks);
+  if(flood.length){
+    const added=cameras.filter(c=>c.source==='tmr-flood').length;
+    notices.push('TMR flood cameras: '+added+' additional '+(added===1?'view':'views')+' inside this warning before photo filters.');
+  }
+  return {cameras,notices};
 }
 export const CAMERA_PHOTO_FILTERS={
   all:{label:'Include all cameras',maxHours:null,verifiedOnly:false},

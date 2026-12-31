@@ -26,6 +26,7 @@ export const CONFIG = {
     outageManifest:"https://raw.githubusercontent.com/gowlettluke/qldpoweroutages/main/data/run_manifest.json",
     traffic:"https://data.qldtraffic.qld.gov.au/events_v2.geojson",
     trafficCameras:"https://api.qldtraffic.qld.gov.au/v1/webcams?apikey=3e83add325cbb69ac4d8e5bf433d770b", // TMR's published public developer key.
+    floodCameras:"https://api.qldtraffic.qld.gov.au/v1/floodcams?apikey=3e83add325cbb69ac4d8e5bf433d770b",
     cameraFallback:"https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Transportation/StateRoadInformation/MapServer/4",
     tiles:"https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
     topoMetadata:"https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer"
