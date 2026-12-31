@@ -1,3 +1,4 @@
+import {isSeqStill} from './seq-weather.js';
 import {checkAbort} from './utils.js';
 import {graphDimensions} from './graph-export.js';
 import {renderWebMapPrintImage} from './wms.js';
@@ -6,6 +7,7 @@ import {renderWebMapPrintImage} from './wms.js';
 // DisasterWatch site names can contain spaces. Do not decode path separators.
 export function publicCameraImageType(raw){
   try{
+    if(isSeqStill(raw))return 'image/jpeg';
     const url=new URL(raw);
     if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash)return null;
     // Sightmaster serves the latest still without a file extension.

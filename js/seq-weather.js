@@ -1,0 +1,57 @@
+import {checkAbort,clean,json} from './utils.js';
+
+// Restrict the print fallback to the two public still forms in the catalogue.
+// No arbitrary parameters, authentication, GIF or history requests.
+export function seqStillUrl(id){
+  if(typeof id!=='string')return null;
+  const endpoint=/^fetch_[0-9]+$/.test(id)?'image':/^cam_[0-9a-f]{6}$/.test(id)?'camera_image':null;
+  return endpoint?'https://data.seqweather.com/api/v1/'+endpoint+'.php?camera='+id+'&type=still':null;
+}
+export function isSeqStill(url){
+  if(typeof url!=='string')return false;
+  const id=/[?]camera=([^&]+)&type=still$/.exec(url)?.[1];
+  return seqStillUrl(id)===url;
+}
+
+export function seqViews(data){
+  if(data?.version!==1||!Array.isArray(data.views)||!data.views.length||!Number.isFinite(Date.parse(data.generatedAt)))
+    throw new Error('Invalid SEQ Weather catalogue');
+  const ids=new Set();
+  return data.views.map(({id,label,location,point,credit,type,url})=>{
+    if(!isSeqStill(url)||seqStillUrl(id)!==url||ids.has(id)||!Array.isArray(point)||point.length!==2||
+      !point.every(Number.isFinite)||point[0]<137||point[0]>155||point[1]<-30||point[1]>-9||
+      !['flood','weather'].includes(type)||typeof label!=='string'||!clean(label)||typeof credit!=='string'||!clean(credit))
+      throw new Error('Invalid SEQ Weather camera record');
+    ids.add(id);
+    const owner=clean(credit).replace(/^Images are copyright to /,'© ');
+    const name=type==='weather'&&location?clean(location)+' - '+clean(label):clean(label);
+    return {id:'seq:'+id,name,url,point,source:'seq',sourceLabel:'SEQ Weather · '+type+' · '+owner,capturedAt:null};
+  });
+}
+export async function loadSeqViews(signal){
+  checkAbort(signal);
+  const url=new URL('../data/seq-weather-cameras.json',import.meta.url);
+  const data=await json(url.href,{signal,timeout:5000});
+  checkAbort(signal);
+  return seqViews(data);
+}
+
+// Match a mirrored view only when both its name (including angle) and position
+// agree. Do not merge adjacent crossings, or separate cameras at one location.
+function viewName(name){
+  return clean(name).toLowerCase().replace(/(?:·\s*view\s*|#)(\d+)$/i,(_,n)=>n==='1'?'':' view '+n)
+    .replace(/['’]/g,'').replace(/[^a-z0-9]+/g,' ').trim()
+    .replace(/\brd\b/g,'road').replace(/\bhwy\b/g,'highway').replace(/\bck\b/g,'creek');
+}
+function nearby([x,y],[lon,lat]){
+  const east=(x-lon)*Math.cos(lat*Math.PI/180);
+  return Math.hypot(east,y-lat)*111320<=75;
+}
+export function removeSeqMirrors(cameras){
+  const originals=cameras.filter(c=>c.source!=='seq').map(c=>({name:viewName(c.name),point:c.point}));
+  return cameras.filter(c=>{
+    if(c.source!=='seq')return true;
+    const name=viewName(c.name);
+    return !name||!originals.some(o=>o.name===name&&nearby(o.point,c.point));
+  });
+}

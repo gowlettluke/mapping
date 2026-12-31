@@ -1,3 +1,4 @@
+import {loadSeqViews,removeSeqMirrors} from './seq-weather.js';
 import {CONFIG} from '../config.js';
 import {json,request,imageFromBlob,canvas,clean,verifiedTime,checkAbort,pooled,errorText} from './utils.js';
 import {queryArcgis} from './sources.js';
@@ -20,11 +21,22 @@ export function selectCameras(cameras,masks){const seen=new Set();return cameras
   if(!masks.some(mask=>maskContains(mask,c.point)))return false;const u=new URL(c.url);for(const k of ['_','timestamp','cacheBust'])u.searchParams.delete(k);const key=u.href;
   if(seen.has(key))return false;seen.add(key);return true;
 }).sort((a,b)=>a.sourceLabel.localeCompare(b.sourceLabel)||a.name.localeCompare(b.name));}
-export async function discoverCameras(connection,masks,signal){const collections=await connection.cameraCollections(signal),notices=[];let publicRows=[];
+export async function discoverCameras(connection,masks,signal){
+  checkAbort(signal);
+  const notices=[];
+  const [collections,seq]=await Promise.all([
+    connection.cameraCollections(signal),
+    loadSeqViews(signal).catch(()=>{checkAbort(signal);notices.push('Local SEQ Weather catalogue unavailable.');return [];})
+  ]);
+  checkAbort(signal);
+  let publicRows=[];
   try{publicRows=normaliseCameras(await json(CONFIG.publicSources.trafficCameras,{signal,timeout:12000}),'tmr','TMR traffic cameras');}
   catch{try{publicRows=normaliseCameras(await queryArcgis(CONFIG.publicSources.cameraFallback,{signal}),'tmr','TMR traffic cameras');}catch(e){notices.push('TMR traffic cameras: '+errorText(e));}}
   const rows=[...publicRows];for(const c of collections){if(c.error){notices.push(c.label+': '+errorText(c.error));continue;}try{rows.push(...normaliseCameras(c.collection,c.key,c.label));}catch(e){notices.push(errorText(e));}}
-  return {cameras:selectCameras(rows,masks),notices};
+  checkAbort(signal);
+  // Existing feeds win exact URL matches. Compare mirrors only inside the footprint.
+  const cameras=removeSeqMirrors(selectCameras(rows.concat(seq),masks));
+  return {cameras,notices};
 }
 export const CAMERA_PHOTO_FILTERS={
   all:{label:'Include all cameras',maxHours:null,verifiedOnly:false},
