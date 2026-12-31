@@ -5,6 +5,7 @@ import {seqViews,removeSeqMirrors} from '../js/seq-weather.js';
 import {discoverCameras,filterCameraPhotos,retrievePhotos,selectCameras} from '../js/cameras.js';
 import {publicCameraImageType,cameraPrintMap} from '../js/camera-export.js';
 import {projectedBounds} from '../js/geometry.js';
+import {cameraPdf} from '../js/pdf.js';
 import {CONFIG} from '../config.js';
 import {setCanvasFactory} from '../js/utils.js';
 
@@ -35,6 +36,29 @@ test('catalogue has only camera metadata, valid public stills and credits, never
   assert.ok(!('river_stations' in catalogue));
   assert.equal(filterCameraPhotos(views,{filter:'verified'}).cameras.length,0);
   assert.equal(filterCameraPhotos(views,{profile:'flooding'}).cameras.length,views.length);
+});
+test('PDF retains council credits and direct links without naming or linking the mirror',()=>{
+  const text=[],links=[],now=new Date();
+  class Pdf {
+    constructor(){
+      return new Proxy({
+        text:value=>text.push(value),splitTextToSize:value=>[value],
+        link:(x,y,w,h,target)=>links.push(target)
+      },{get:(obj,key)=>obj[key]??(()=>{})});
+    }
+  }
+  const direct={source:'flood',sourceLabel:'Queensland flood cameras',name:'Salt Gulley Crossing',url:'https://example.org/camera.jpg'};
+  const photo={width:320,height:180,retrievedAt:now};
+  const photos=[...views,direct].map(camera=>({camera,photo}));
+  cameraPdf({jsPDF:Pdf,snapshot:{generated:now,scopeLabel:'Test area'},photos,overview:photo});
+  const report=text.flat().join('\n');
+  assert.doesNotMatch(report,/seq\s*weather/i);
+  assert.match(report,/\(c\) Logan City Council/);
+  assert.match(report,/Weather camera - Thanks to Clearstream Broadband/);
+  assert.ok(report.includes(direct.sourceLabel));
+  assert.deepEqual(links.filter(l=>l.url).map(l=>l.url),[direct.url]);
+  assert.ok(links.some(l=>l.pageNumber===2));
+  assert.ok(views.every(c=>c.sourceLabel.includes('SEQ Weather')&&c.url.includes('data.seqweather.com')));
 });
 test('discovery reads local data and keeps only in-scope stills without downloading photos',async t=>{
   const requests=feed(t,catalogue);

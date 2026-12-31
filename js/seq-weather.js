@@ -25,7 +25,7 @@ export function seqViews(data){
     ids.add(id);
     const owner=clean(credit).replace(/^Images are copyright to /,'© ');
     const name=type==='weather'&&location?clean(location)+' - '+clean(label):clean(label);
-    return {id:'seq:'+id,name,url,point,source:'seq',sourceLabel:'SEQ Weather · '+type+' · '+owner,capturedAt:null};
+    return {id:'seq:'+id,name,url,point,owner,source:'seq',sourceLabel:'SEQ Weather · '+type+' · '+owner,capturedAt:null};
   });
 }
 export async function loadSeqViews(signal){

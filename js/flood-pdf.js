@@ -1,6 +1,6 @@
 import {aest,checkAbort} from './utils.js';
 import {externalPhotoLink} from './cameras.js';
-import {photoLayout} from './pdf.js';
+import {cameraReportSource,photoLayout} from './pdf.js';
 import {gaugeReading,gaugeTiming,GAUGE_TEXT_COLOURS} from './gauges.js';
 import {gaugeFlowLabel,gaugeFlowSummary} from './gauge-flow.js';
 import {gaugeDiagramPdf} from './gauge-diagram.js';
@@ -75,8 +75,8 @@ export function floodReportPdf({jsPDF,snapshot,gauges=[],graphs=[],photos=[],gau
     }
     for(let p=0;p<plan.cameraPhotoPages;p++){
       newPage('Camera Photographs');const subset=photos.slice(p*6,(p+1)*6),layout=photoLayout(subset.length);
-      subset.forEach((entry,i)=>{const index=p*6+i,x=9+i%layout.columns*(layout.width+4),y=26+Math.floor(i/layout.columns)*(layout.height+4),photo=entry.photo;doc.setDrawColor(202,213,220);doc.rect(x,y,layout.width,layout.height);doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(30,47,60);const title=doc.splitTextToSize(ascii((index+1)+'. '+entry.camera.name),layout.width-6).slice(0,3);doc.text(title,x+3,y+5);const titleH=title.length*3.7+4,box=imageFit(photo,x+3,y+titleH,layout.width-6,layout.height-titleH-18);sourceLink(entry.camera.url,box.x,box.y,box.width,box.height);
-        doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(80);doc.text([ascii(entry.camera.sourceLabel),photo.capturedAt?'Captured '+aest(photo.capturedAt):'Capture time unverified','Retrieved '+aest(photo.retrievedAt)],x+3,y+layout.height-12);
+      subset.forEach((entry,i)=>{const index=p*6+i,x=9+i%layout.columns*(layout.width+4),y=26+Math.floor(i/layout.columns)*(layout.height+4),photo=entry.photo;doc.setDrawColor(202,213,220);doc.rect(x,y,layout.width,layout.height);doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(30,47,60);const title=doc.splitTextToSize(ascii((index+1)+'. '+entry.camera.name),layout.width-6).slice(0,3);doc.text(title,x+3,y+5);const titleH=title.length*3.7+4,box=imageFit(photo,x+3,y+titleH,layout.width-6,layout.height-titleH-18);const {link,credit}=cameraReportSource(entry.camera);if(link)doc.link(box.x,box.y,box.width,box.height,{url:link});
+        doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(80);doc.text([credit,photo.capturedAt?'Captured '+aest(photo.capturedAt):'Capture time unverified','Retrieved '+aest(photo.retrievedAt)],x+3,y+layout.height-12);
       });
     }
   }
