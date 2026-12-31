@@ -96,7 +96,7 @@ test('Logan report keeps one camera per numbered bridge and retains different cr
   const requests=feed(t,local);
   const arcgis={cameraCollections:async()=>[{key:'flood',label:'Queensland flood cameras',collection:{features}}]};
   const result=await discoverCameras(arcgis,[state]);
-  assert.deepEqual(result.cameras.map(c=>c.name),[...examples.map(e=>e[1]),'Coulson Crossing Bridge - Coulson']);
+  assert.deepEqual(result.cameras.map(c=>c.name),['Kilmoylar Road Bridge - Riverbend','Undullah Road at Cochranes Bridge - Cedar Grove','Coulson Crossing Bridge - Coulson']);
   assert.equal(requests.length,2);
   const outside=await discoverCameras(arcgis,[mask([152.93490,-27.841,152.93505,-27.840])]);
   assert.deepEqual(outside.cameras.map(c=>c.id),['seq:fetch_213']);
@@ -112,7 +112,7 @@ test('numbered names preserve different views, actual road numbers and distant c
   const third=views.filter(c=>c.name.startsWith('Third Avenue at Scrubby Creek'));
   assert.equal(third.length,2);
   const first={...third[0],source:'flood',name:'1.02 '+third[0].name};
-  assert.deepEqual(removeSeqMirrors([first,...third]).map(c=>c.name),[first.name,third[1].name]);
+  assert.deepEqual(removeSeqMirrors([first,...third]).map(c=>c.name),[third[0].name,third[1].name]);
 });
 
 test('one numbered camera downloads the mirror only when needed and allowed by the active filter',async t=>{
@@ -149,4 +149,12 @@ test('one numbered camera downloads the mirror only when needed and allowed by t
   assert.deepEqual(calls,[arc.url]);
   assert.equal(verified.included.length,0);
   assert.equal(verified.unavailable,1);
+});
+
+test('titles omit council catalogue codes while retaining street numbers, distances and angles',()=>{
+  const names=['1.23 Bridge Road · view 2','1.24 River Road #2','23 Bridge Road','1.23 km North','1.24 m East','Bruce Highway 1'];
+  const rows=names.map(name=>({...camera,name,source:'flood'}));
+  const titles=removeSeqMirrors(rows).map(c=>c.name);
+  assert.deepEqual(titles,['Bridge Road · view 2','River Road #2',...names.slice(2)]);
+  assert.equal(rows[0].name,names[0]);
 });
