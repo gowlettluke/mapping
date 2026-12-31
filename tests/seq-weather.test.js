@@ -54,7 +54,7 @@ test('URL and name matches prefer original feeds only inside the warning',async 
   const first={...camera,name:'Hill Rd · view 1',source:'flood'};
   const same={...camera,name:'Hill Road',point:[camera.point[0]+0.0003,camera.point[1]]};
   const angle={...same,name:'Hill Road #2'},different={...same,name:'Other Road'},far={...same,point:[153,-27.2]};
-  assert.deepEqual(removeSeqMirrors([first,same,angle,different,far]),[first,angle,different,far]);
+  assert.deepEqual(removeSeqMirrors([first,same,angle,different,far]),[{...first,seqMirror:same},angle,different,far]);
   assert.deepEqual(removeSeqMirrors([{...first,name:'Hill Rd · view 2'},same,angle]).map(c=>c.name),['Hill Rd · view 2','Hill Road']);
 });
 test('missing or invalid catalogue never disables other feeds',async t=>{
@@ -81,4 +81,72 @@ test('SEQ print fallback permits only immediate stills with the correct host, ID
   fetch.mock.mockImplementation(async()=>new Response('Forbidden',{status:403}));
   assert.equal((await retrievePhotos([camera],options)).failures.source,1);
   assert.equal(prints,1);
+});
+
+test('Logan report keeps one camera per numbered bridge and retains different crossings',async t=>{
+  const examples=[
+    ['fetch_213','1.23 Kilmoylar Road Bridge - Riverbend'],
+    ['fetch_214','1.24 Undullah Road at Cochranes Bridge - Cedar Grove']
+  ];
+  const local={...catalogue,views:catalogue.views.filter(v=>['fetch_213','fetch_214','fetch_239'].includes(v.id))};
+  const features=examples.map(([id,name],i)=>{
+    const [lon,lat]=views.find(c=>c.id==='seq:'+id).point;
+    return {geometry:{type:'Point',coordinates:[lon+.0002,lat]},properties:{id,Location_Name:name,image_url:'https://example.org/bridge'+i+'.jpg'}};
+  });
+  const requests=feed(t,local);
+  const arcgis={cameraCollections:async()=>[{key:'flood',label:'Queensland flood cameras',collection:{features}}]};
+  const result=await discoverCameras(arcgis,[state]);
+  assert.deepEqual(result.cameras.map(c=>c.name),[...examples.map(e=>e[1]),'Coulson Crossing Bridge - Coulson']);
+  assert.equal(requests.length,2);
+  const outside=await discoverCameras(arcgis,[mask([152.93490,-27.841,152.93505,-27.840])]);
+  assert.deepEqual(outside.cameras.map(c=>c.id),['seq:fetch_213']);
+});
+
+test('numbered names preserve different views, actual road numbers and distant cameras',()=>{
+  const site=views.find(c=>c.id==='seq:fetch_213');
+  const arc={...site,source:'flood',id:'arcgis:1',name:'1.23 '+site.name};
+  for(const other of [site.name+' #2',site.name+' - West','23 '+site.name,'1.23 km '+site.name]){
+    assert.equal(removeSeqMirrors([arc,{...site,name:other}]).length,2);
+  }
+  assert.equal(removeSeqMirrors([arc,{...site,point:[153,-27.8]}]).length,2);
+  const third=views.filter(c=>c.name.startsWith('Third Avenue at Scrubby Creek'));
+  assert.equal(third.length,2);
+  const first={...third[0],source:'flood',name:'1.02 '+third[0].name};
+  assert.deepEqual(removeSeqMirrors([first,...third]).map(c=>c.name),[first.name,third[1].name]);
+});
+
+test('one numbered camera downloads the mirror only when needed and allowed by the active filter',async t=>{
+  const seq=views.find(c=>c.id==='seq:fetch_214');
+  const arc={...seq,id:'flood:1',source:'flood',sourceLabel:'Queensland flood cameras',url:'https://example.org/bridge.jpg',
+    name:'1.24 '+seq.name,capturedAt:new Date()};
+  const merged=removeSeqMirrors([seq,arc]);
+  assert.equal(merged.length,1);
+  let available=true;
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    if(url===arc.url&&!available)return new Response('',{status:503});
+    return new Response('photo');
+  });
+  const old=globalThis.createImageBitmap;
+  globalThis.createImageBitmap=async()=>({width:320,height:180});
+  t.after(()=>{globalThis.createImageBitmap=old;});
+  setCanvasFactory(()=>({getContext:()=>({drawImage(){},fillRect(){}}),toDataURL:()=> 'data:image/jpeg;base64,dGVzdA=='}));
+  const direct=await retrievePhotos(merged,{filter:'all'});
+  assert.equal(direct.included[0].camera.url,arc.url);
+  assert.deepEqual(calls,[arc.url]);
+  available=false;
+  calls.length=0;
+  const progress=[];
+  const backup=await retrievePhotos(merged,{filter:'all',onProgress:(n,total)=>progress.push([n,total])});
+  assert.deepEqual(calls,[arc.url,seq.url]);
+  assert.deepEqual(progress,[[1,1]]);
+  assert.equal(backup.included.length,1);
+  assert.equal(backup.included[0].camera,seq);
+  assert.equal(backup.included[0].photo.capturedAt,null);
+  calls.length=0;
+  const verified=await retrievePhotos(merged,{filter:'verified'});
+  assert.deepEqual(calls,[arc.url]);
+  assert.equal(verified.included.length,0);
+  assert.equal(verified.unavailable,1);
 });

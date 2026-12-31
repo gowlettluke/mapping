@@ -94,7 +94,7 @@ function uniquePhotos(results){
 }
 export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter}={}){
   checkAbort(signal);const selected=normalisePhotoFilter(filter,profile);
-  let completed=0;const results=await pooled(cameras,4,async camera=>{checkAbort(signal);const eligibility=photoEligibility(camera,now,selected);if(!eligibility.included){onProgress(++completed,cameras.length);return {camera,excluded:eligibility.reason};}
+  async function loadPhoto(camera,eligibility){
     let image,route='direct',failure='invalid';
     try{
       let blob;
@@ -115,7 +115,22 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       const data=c.toDataURL('image/jpeg',.80);checkAbort(signal);
       return {camera,route,photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
     }catch(error){checkAbort(signal);return {camera,excluded:'unavailable',failure};}
-    finally{image?.close?.();onProgress(++completed,cameras.length);}
+    finally{image?.close?.();}
+  }
+  let completed=0;
+  const results=await pooled(cameras,4,async camera=>{
+    checkAbort(signal);
+    try{
+      const eligible=photoEligibility(camera,now,selected);
+      if(!eligible.included)return {camera,excluded:eligible.reason};
+      const first=await loadPhoto(camera,eligible);
+      if(first.photo||!camera.seqMirror)return first;
+      checkAbort(signal);
+      const backup=photoEligibility(camera.seqMirror,now,selected);
+      if(!backup.included)return first;
+      const alternate=await loadPhoto(camera.seqMirror,backup);
+      return alternate.photo?alternate:first;
+    }finally{onProgress(++completed,cameras.length);}
   });
   return {...uniquePhotos(results),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};
 }

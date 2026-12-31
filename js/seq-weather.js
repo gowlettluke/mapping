@@ -39,7 +39,11 @@ export async function loadSeqViews(signal){
 // Match a mirrored view only when both its name (including angle) and position
 // agree. Do not merge adjacent crossings, or separate cameras at one location.
 function viewName(name){
-  return clean(name).toLowerCase().replace(/(?:·\s*view\s*|#)(\d+)$/i,(_,n)=>n==='1'?'':' view '+n)
+  // Logan's ArcGIS labels start with a catalogue number (e.g. 1.23).
+  // Ignore it only for matching. Keep street numbers, distances and view suffixes.
+  return clean(name).toLowerCase()
+    .replace(/^\d{1,2}\.\d{2}\s+(?!(?:km|m)\b)(?=[a-z])/,'')
+    .replace(/(?:·\s*view\s*|#)(\d+)$/i,(_,n)=>n==='1'?'':' view '+n)
     .replace(/['’]/g,'').replace(/[^a-z0-9]+/g,' ').trim()
     .replace(/\brd\b/g,'road').replace(/\bhwy\b/g,'highway').replace(/\bck\b/g,'creek');
 }
@@ -48,10 +52,16 @@ function nearby([x,y],[lon,lat]){
   return Math.hypot(east,y-lat)*111320<=75;
 }
 export function removeSeqMirrors(cameras){
-  const originals=cameras.filter(c=>c.source!=='seq').map(c=>({name:viewName(c.name),point:c.point}));
-  return cameras.filter(c=>{
+  const originals=cameras.filter(c=>c.source!=='seq').map(camera=>({camera,name:viewName(camera.name)}));
+  const mirrors=new Map();
+  const kept=cameras.filter(c=>{
     if(c.source!=='seq')return true;
     const name=viewName(c.name);
-    return !name||!originals.some(o=>o.name===name&&nearby(o.point,c.point));
+    const match=name&&originals.find(o=>o.name===name&&nearby(o.camera.point,c.point)&&!mirrors.has(o.camera));
+    if(!match)return true;
+    mirrors.set(match.camera,c);
+    return false;
   });
+  // Keep an in-scope alternate for PDF retrieval without a second list entry.
+  return kept.map(c=>mirrors.has(c)?{...c,seqMirror:mirrors.get(c)}:c);
 }
