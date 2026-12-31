@@ -20,6 +20,13 @@ const connection=new ArcGISConnection(),state={profile:'thunderstorm',ready:demo
 function save(key,value){try{localStorage.setItem('qldMapping.'+key,value);}catch{}}
 function stored(key,fallback=''){try{return localStorage.getItem('qldMapping.'+key)||fallback;}catch{return fallback;}}
 function status(text){$('generationStatus').textContent=text;}
+function showAffectedLgas(snapshot) {
+  const names = snapshot.active ? [...new Set(snapshot.affected.map(lgaName).filter(Boolean))] : [];
+  const summary = $('affectedLgas');
+  summary.textContent = snapshot.active ? names.join(' · ') : 'No active warning detected in Queensland; statewide context is shown.';
+  summary.append(document.createElement('br'), 'Total LGAs: ' + names.length);
+  showWarningAreas(snapshot.warningAreas);
+}
 function showWarningAreas(areas) {
   const panel = $('warningAreas'), list = $('warningAreaList');
   list.replaceChildren();
@@ -87,8 +94,8 @@ async function generate(){if(!state.ready)return;invalidate();const run=state.ve
     const result=demo?await(await import('./js/demo.js')).demoProducts(state.profile,{noWarning:$('noWarning').checked,tracking:$('tracking').checked,outageLabelMinimum}):await generateSnapshot({connection,profile:state.profile,selection,tracking:$('tracking').checked,outageLabelMinimum,signal:controller.signal,onProgress:text=>{if(run===state.version)status(text);}});
     checkAbort(controller.signal);if(run!==state.version)return;const {snapshot,blobs,notices}=result;state.snapshot=snapshot;
     const base=(demo?'DEMO-':'')+state.profile+'-'+stamp(snapshot.generated);addProduct(blobs.radar,'Warning + Radar',base+'-radar.jpg','radar');addProduct(blobs.infrastructure,'Warning + Infrastructure Impacts',base+'-infrastructure.jpg','infrastructure');$('mapEmpty').hidden=true;$('radarRefreshStatus').textContent='Updated '+aest(snapshot.generated);$('infrastructureRefreshStatus').textContent='Updated '+aest(snapshot.generated);
-    $('scopeBadge').textContent=snapshot.active?'Warning LGAs':'Statewide';$('affectedLgas').textContent=snapshot.active?snapshot.affected.map(lgaName).join(' · '):'No active warning detected in Queensland; statewide context is shown.';
-    showWarningAreas(snapshot.warningAreas);
+    $('scopeBadge').textContent=snapshot.active?'Warning LGAs':'Statewide';
+    showAffectedLgas(snapshot);
     void showLgaChanges(snapshot, run);
     $('dataNotices').textContent=notices.join(' ');$('dataNotices').hidden=!notices.length;status((demo?'DEMO: ':'')+(snapshot.active?'Current warning maps generated':'Statewide maps generated')+' · '+aest(snapshot.generated));
     // The map links are usable before optional report/camera work begins.
@@ -128,8 +135,8 @@ async function refreshSection(kind){
     try{
       if(kind==='areas'){
         // The LGAs and history belong to the saved warning footprint.
-        $('affectedLgas').textContent=snapshot.active?snapshot.affected.map(lgaName).join(' · '):'No active warning detected in Queensland; statewide context is shown.';
-        showWarningAreas(snapshot.warningAreas);await loadDistricts(snapshot,run,signal);
+        showAffectedLgas(snapshot);
+        await loadDistricts(snapshot,run,signal);
       }else if(kind==='report'){
         $('reportStatus').textContent='Refreshing current outages and road closures...';
         const report=await refreshReport(snapshot,signal);checkAbort(signal);if(run===state.version)showReport(report);
