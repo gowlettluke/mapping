@@ -56,6 +56,11 @@ function nearby([x,y],[lon,lat]){
 // and SEQ Weather appends the street and town. Prefer this known pair.
 function exactView(original,seq,name){
   if(original.name===name&&nearby(original.camera.point,seq.point))return true;
+  // Live audit: the council-labelled Alexandra Parade view is the TMR
+  // Alexandra Headland south-facing camera. Keep the original with fallback.
+  if(seq.id==='seq:fetch_122'&&name==='alexandra parade parker street'&&original.camera.source==='tmr'&&
+    (original.camera.id==='tmr:54'||/^alexandra headland alexandra parade parker street(?: intersection)? south(?: 4572)?$/.test(original.name))&&
+    Math.hypot((original.camera.point[0]-seq.point[0])*Math.cos(seq.point[1]*Math.PI/180),original.camera.point[1]-seq.point[1])*111320<=200)return true;
   if(seq.id!=='seq:fetch_15'||name!=='salt gulley crossing macquarie st boonah')return false;
   if(original.camera.url==='https://public.disasterwatch-iotp.com.au/prospectpublicimages/1545/Salt%20Gully%20Crossing.jpeg')return true;
   return original.camera.source==='flood'&&/^salt gulle?y crossing$/.test(original.name)&&nearby(original.camera.point,seq.point);

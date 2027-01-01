@@ -65,3 +65,32 @@ test('filters run first and a verified copy of the same photo is preferred',asyn
   assert.equal(filtered.duplicates,0);
   assert.equal(filtered.included.length,1);
 });
+
+test('nearby visually matching photos with different JPEG data are deduplicated before export',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>new Response(url.endsWith('copy')?'copy':url.endsWith('other')?'other':'base'));
+  const old=globalThis.createImageBitmap;
+  globalThis.createImageBitmap=async blob=>({width:640,height:480,view:await blob.text()});
+  t.after(()=>{globalThis.createImageBitmap=old;});
+  setCanvasFactory((width,height)=>{
+    const c={width,height,view:null,getContext:()=>({
+      fillRect(){},drawImage(image){c.view=image.view;},
+      getImageData(){
+        const data=new Uint8Array(48*36*4);
+        for(let i=0;i<48*36;i++){
+          const x=i%48,y=Math.floor(i/48);
+          let v=40+((Math.floor(x/4)*37+Math.floor(y/3)*71)%170);
+          if(c.view==='copy')v+=2;
+          if(c.view==='other')v=40+((Math.floor(x/3)*71+Math.floor(y/4)*37)%170);
+          data.set([v,v,v,255],i*4);
+        }
+        return {data};
+      }}),toDataURL:()=> 'data:image/jpeg;base64,'+Buffer.from(c.view).toString('base64')};
+    return c;
+  });
+  const copy=camera('copy','https://example.org/copy','seq');
+  const approach=camera('approach','https://example.org/other','seq');
+  const result=await retrievePhotos([copy,original,approach],{filter:'all'});
+  assert.deepEqual(result.included.map(r=>r.camera.id),['original','approach']);
+  assert.equal(result.duplicates,1);
+  assert.equal('signature' in result.included[0],false);
+});

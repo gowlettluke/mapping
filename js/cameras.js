@@ -5,6 +5,7 @@ import {queryArcgis} from './sources.js';
 import {maskContains} from './raster.js';
 import {safeImageUrl,cameraImageLinks} from './camera-images.js';
 import {publicCameraImageType} from './camera-export.js';
+import {signatureFromCanvas,sameNearbyPhoto} from './camera-similarity.js';
 const captureKeys=new Set(['imagecapturedat','imagecapturetime','photocapturedat','photocapturetime','phototakenat','imageexifdatetimeoriginal']);
 export function captureTime(props){for(const [key,value] of Object.entries(props||{}))if(captureKeys.has(key.toLowerCase().replace(/[^a-z0-9]/g,'')))return verifiedTime(value);return null;}
 export const safeUrl=safeImageUrl;
@@ -77,7 +78,7 @@ export function filterCameraPhotos(cameras,{filter,profile='thunderstorm',now=Da
   const selected=normalisePhotoFilter(filter,profile);let stale=0,unverified=0;const included=cameras.filter(camera=>{const result=photoEligibility(camera,now,selected);if(!result.included){if(result.reason==='stale')stale++;else unverified++;}return result.included;});
   return {cameras:included,stale,unverified,filter:selected};
 }
-// Compare the exact JPEG that will be embedded. Do this after filters and
+// Compare exact JPEGs and high-confidence nearby visual matches. Do this after filters and
 // retrieval so a failed mirror never removes a working view. Keep display order.
 function uniquePhotos(results){
   const best=new Map();
@@ -89,7 +90,16 @@ function uniquePhotos(results){
     if(previous)duplicates++;
     if(!previous||rank(entry)>rank(previous))best.set(key,entry);
   }
-  const included=results.filter(r=>r.photo&&best.get(r.photo.data)===r);
+  // Compare only surviving exact matches, in preference order. Never merge
+  // transitively through a discarded image, or remove an ambiguous angle.
+  const preferred=[...best.values()].sort((a,b)=>rank(b)-rank(a));
+  const kept=[];
+  for(const entry of preferred){
+    if(kept.some(other=>sameNearbyPhoto(other,entry)))duplicates++;
+    else kept.push(entry);
+  }
+  const survivors=new Set(kept);
+  const included=results.filter(r=>survivors.has(r)).map(({signature,...entry})=>entry);
   return {included,duplicates,recovered:included.filter(r=>r.route==='print').length};
 }
 export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter}={}){
@@ -113,7 +123,7 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       if(!(image?.width>0&&image?.height>0))throw new Error('Photograph could not be decoded');
       const scale=Math.min(1,1000/image.width,680/image.height),c=canvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale))),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);
       const data=c.toDataURL('image/jpeg',.80);checkAbort(signal);
-      return {camera,route,photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
+      return {camera,route,signature:signatureFromCanvas(c),photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
     }catch(error){checkAbort(signal);return {camera,excluded:'unavailable',failure};}
     finally{image?.close?.();}
   }
