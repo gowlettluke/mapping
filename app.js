@@ -4,6 +4,7 @@ import {generateSnapshot,scanFloods,snapshotReport,warningLgas,refreshMapProduct
 import {reportHtml,clipboardHtml} from './js/report.js';
 import {discoverCameras,retrievePhotos,CAMERA_PHOTO_FILTERS,normalisePhotoFilter,photoEligibility,filterCameraPhotos} from './js/cameras.js';
 import {cameraMap} from './js/renderer.js';
+import {collectCameraAudit,uploadCameraAudit} from './js/camera-audit.js';
 import {cameraPdf} from './js/pdf.js';
 import {discoverGauges,retrieveGaugeGraphs,gaugeReading,gaugeTime,gaugeTiming,GAUGE_COLOURS} from './js/gauges.js';
 import {gaugeMap} from './js/gauge-map.js';
@@ -16,7 +17,7 @@ import {lgaName} from './js/geometry.js';
 import {FEEDS,readyForMaps,withDeadline,checkLayerConnections} from './js/connections.js';
 import {normaliseLabelMinimum} from './js/outage-style.js';
 const $=id=>document.getElementById(id),demo=document.body.dataset.mode==='demo';
-const connection=new ArcGISConnection(),state={profile:'thunderstorm',ready:demo,connected:demo,authVersion:0,checkVersion:0,checkController:null,feedStates:new Map(),version:0,gen:null,extra:null,pdf:null,pdfKind:null,snapshot:null,cameras:[],cameraPhase:'idle',cameraNotices:[],gauges:[],gaugeMap:null,flowDiagrams:[],gaugeStatus:'idle',floods:[],floodScanned:false,floodAttempted:false,urls:[],products:new Map(),refreshes:new Map(),originalReport:''};
+const connection=new ArcGISConnection(),state={profile:'thunderstorm',ready:demo,connected:demo,authVersion:0,checkVersion:0,checkController:null,feedStates:new Map(),version:0,gen:null,extra:null,pdf:null,pdfKind:null,audit:null,auditArchive:null,snapshot:null,cameras:[],cameraPhase:'idle',cameraNotices:[],gauges:[],gaugeMap:null,flowDiagrams:[],gaugeStatus:'idle',floods:[],floodScanned:false,floodAttempted:false,urls:[],products:new Map(),refreshes:new Map(),originalReport:''};
 function save(key,value){try{localStorage.setItem('qldMapping.'+key,value);}catch{}}
 function stored(key,fallback=''){try{return localStorage.getItem('qldMapping.'+key)||fallback;}catch{return fallback;}}
 function status(text){$('generationStatus').textContent=text;}
@@ -72,6 +73,12 @@ function updateButtons(){const busy=Boolean(state.gen),flood=state.profile==='fl
   for(const [id,kind] of [['refreshAreas','areas'],['refreshReport','report'],['refreshCameras','cameras'],['refreshGauges','gauges'],['refreshRadar','radar'],['refreshInfrastructure','infrastructure']]){const button=$(id);button.disabled=!canRefresh||state.refreshes.has(kind)||(['cameras','gauges'].includes(kind)&&(!state.snapshot?.active||Boolean(state.pdf)))||(kind==='gauges'&&!flood);}
 
   $('generate').disabled=busy||!state.ready||(flood&&!demo&&(!state.floodScanned||(state.floods.length&&!$('floodChoice').value)));$('cancelGenerate').hidden=!busy;$('scanFloods').disabled=busy||!state.ready;$('floodChoice').disabled=!demo&&(busy||!state.ready||!state.floodScanned||!state.floods.length);
+  $('cameraAuditPanel').hidden=demo;
+  $('collectCameraAudit').disabled=demo||!state.connected||busy||Boolean(state.pdf)||Boolean(state.audit)||Boolean(state.checkController);
+  $('cancelCameraAudit').hidden=!state.audit;
+  $('downloadCameraAudit').disabled=!state.auditArchive||Boolean(state.audit);
+  $('uploadCameraAudit').disabled=!state.auditArchive||Boolean(state.audit)||!state.connected||state.auditArchive.uploaded.size===state.auditArchive.parts.length;
+  $('cameraAuditToken').disabled=Boolean(state.audit)||!state.auditArchive;
   $('cameraPdf').disabled=Boolean(state.pdf)||!state.snapshot?.active||state.cameraPhase!=='ready'||!cameraPhotoSelection().cameras.length;$('cameraFilter').disabled=state.pdfKind==='cameras';
   $('gaugePdf').disabled=Boolean(state.pdf)||!state.snapshot?.active||!flood||state.gaugeStatus!=='ready'||!state.gauges.length;$('gaugePanel').hidden=!flood;
   $('cancelPdf').hidden=state.pdfKind!=='cameras';$('cancelGaugePdf').hidden=state.pdfKind!=='gauges';$('trackingControl').hidden=state.profile!=='thunderstorm';$('floodPanel').hidden=!flood;$('tracking').disabled=busy;$('outageLabelMinimum').disabled=busy;
@@ -88,7 +95,7 @@ function refreshCameras(){
 function reportClear(text='Generate maps to prepare report text.'){state.originalReport='';$('reportEditor').value='';$('reportEditor').disabled=true;$('reportPreview').innerHTML='';$('reportPreview').hidden=true;$('copyReport').disabled=true;$('resetReport').disabled=true;$('reportNotices').textContent='';$('reportNotices').hidden=true;$('reportStatus').textContent=text;}
 function preview(){const text=$('reportEditor').value;$('reportPreview').innerHTML=reportHtml(text,{newTab:true});$('reportPreview').hidden=!text.trim();$('copyReport').disabled=!text.trim();$('resetReport').disabled=text===state.originalReport;}
 function showReport(result){state.originalReport=result.text;$('reportEditor').value=result.text;$('reportEditor').disabled=!result.text;$('reportNotices').textContent=result.notes.join(' ');$('reportNotices').hidden=!result.notes.length;$('reportStatus').textContent=result.text?'Ready to copy or edit.':'No copyable report is available for this snapshot.';preview();}
-function invalidate(message='Generate maps for the selected warning type.') {state.version++;$('warningAreas').hidden=true;$('lgaChanges').hidden=true;for(const key of ['gen','extra','pdf']){state[key]?.abort();state[key]=null;}for(const url of state.urls)URL.revokeObjectURL(url);state.urls=[];for(const controller of state.refreshes.values())controller.abort();state.refreshes.clear();state.products.clear();state.pdfKind=null;state.snapshot=null;state.cameras=[];state.cameraPhase='idle';state.cameraNotices=[];state.gauges=[];state.gaugeMap=null;state.gaugeSnapshot=null;state.flowDiagrams=[];state.gaugeStatus='idle';$('gaugeList').replaceChildren();$('gaugeStatus').textContent='Generate a selected flood area to find its river gauges.';$('radarRefreshStatus').textContent='';$('infrastructureRefreshStatus').textContent='';$('mapCount').textContent='Two JPEG exports';$('maps').replaceChildren();$('mapEmpty').hidden=false;$('mapEmpty').textContent=message;$('affectedLgas').textContent='Generate maps to analyse.';$('affectedDistricts').textContent='Generate maps to analyse.';$('scopeBadge').textContent='Not generated';$('cameraList').replaceChildren();$('cameraStatus').textContent='Generate a warning map to find cameras inside its footprint.';$('pdfProgress').hidden=true;$('gaugePdfProgress').hidden=true;$('dataNotices').hidden=true;reportClear();updateButtons();}
+function invalidate(message='Generate maps for the selected warning type.') {state.version++;$('warningAreas').hidden=true;$('lgaChanges').hidden=true;for(const key of ['gen','extra','pdf','audit']){state[key]?.abort();state[key]=null;}state.auditArchive=null;$('cameraAuditToken').value='';$('cameraAuditStatus').textContent='Collect all camera views for comparison, including duplicates.';$('cameraAuditProgress').hidden=true;$('cameraAuditLink').hidden=true;for(const url of state.urls)URL.revokeObjectURL(url);state.urls=[];for(const controller of state.refreshes.values())controller.abort();state.refreshes.clear();state.products.clear();state.pdfKind=null;state.snapshot=null;state.cameras=[];state.cameraPhase='idle';state.cameraNotices=[];state.gauges=[];state.gaugeMap=null;state.gaugeSnapshot=null;state.flowDiagrams=[];state.gaugeStatus='idle';$('gaugeList').replaceChildren();$('gaugeStatus').textContent='Generate a selected flood area to find its river gauges.';$('radarRefreshStatus').textContent='';$('infrastructureRefreshStatus').textContent='';$('mapCount').textContent='Two JPEG exports';$('maps').replaceChildren();$('mapEmpty').hidden=false;$('mapEmpty').textContent=message;$('affectedLgas').textContent='Generate maps to analyse.';$('affectedDistricts').textContent='Generate maps to analyse.';$('scopeBadge').textContent='Not generated';$('cameraList').replaceChildren();$('cameraStatus').textContent='Generate a warning map to find cameras inside its footprint.';$('pdfProgress').hidden=true;$('gaugePdfProgress').hidden=true;$('dataNotices').hidden=true;reportClear();updateButtons();}
 function addProduct(blob,title,filename,key=filename){const previous=state.products.get(key);if(previous){URL.revokeObjectURL(previous.url);state.urls=state.urls.filter(url=>url!==previous.url);}const url=URL.createObjectURL(blob);state.urls.push(url);const card=document.createElement('article');card.className='map-card';const im=document.createElement('img');im.src=url;im.alt=title;const caption=document.createElement('div');caption.className='map-caption';const name=document.createElement('span');name.textContent=title;const a=document.createElement('a');a.href=url;a.download=filename;a.textContent='Download JPEG';caption.append(name,a);card.append(im,caption);state.products.set(key,{url,card});$('maps').replaceChildren(...[...state.products.values()].map(product=>product.card));}
 async function generate(){if(!state.ready)return;invalidate();const run=state.version,controller=new AbortController();state.gen=controller;updateButtons();reportClear('Generating report text with the new maps...');status('Preparing warning detection...');
   try{const selection=state.floods.find(f=>f.id===$('floodChoice').value)||null;
@@ -199,6 +206,45 @@ async function makePdf(kind){const gaugeDocument=kind==='gauges',snapshot=gaugeD
   }catch(error){if(run===state.version)message.textContent=error.name==='AbortError'?'PDF generation cancelled.':errorText(error);}
   finally{if(run===state.version){state.pdf=null;state.pdfKind=null;progressBar.hidden=true;updateButtons();}}
 }
+
+async function makeCameraAudit(){
+  if(demo||!state.connected||state.gen||state.pdf||state.audit||state.checkController)return;
+  const controller=new AbortController(),run=state.version,message=$('cameraAuditStatus'),progress=$('cameraAuditProgress');
+  state.audit=controller;state.auditArchive=null;$('cameraAuditLink').hidden=true;$('cameraAuditToken').value='';updateButtons();
+  progress.hidden=true;message.textContent='Loading all camera catalogues...';
+  try{
+    const audit=await collectCameraAudit(connection,{signal:controller.signal,onProgress:p=>{
+      if(run!==state.version||controller.signal.aborted)return;
+      if(p.phase==='photos'){progress.hidden=false;progress.max=Math.max(1,p.total);progress.value=p.done;message.textContent='Retrieving photographs: '+p.done+' / '+p.total+'...';}
+      else if(p.phase==='packaging')message.textContent='Preparing camera audit ZIP...';
+    }});
+    checkAbort(controller.signal);if(run!==state.version)return;
+    state.auditArchive=audit;
+    const c=audit.manifest.counts,missing=audit.manifest.sources.filter(s=>s.status==='unavailable'||s.status==='empty');
+    message.textContent=c.retrieved+' / '+c.total+' photographs retrieved; '+c.unavailable+' inaccessible. '+(missing.length?'Incomplete feeds: '+missing.map(s=>s.source).join(', ')+'. ':'')+'ZIP ready for download or GitHub upload.';
+    download(audit.archive,'camera-audit-'+audit.id+'.zip');
+  }catch(error){if(run===state.version)message.textContent=controller.signal.aborted?'Camera audit cancelled.':errorText(error);}
+  finally{if(run===state.version){state.audit=null;progress.hidden=true;updateButtons();}}
+}
+async function sendCameraAudit(){
+  const audit=state.auditArchive;
+  if(demo||!state.connected||!audit||state.audit||audit.uploaded.size===audit.parts.length)return;
+  let token=$('cameraAuditToken').value.trim();$('cameraAuditToken').value='';
+  if(!/^github_pat_[A-Za-z0-9_]+$/.test(token)){$('cameraAuditStatus').textContent='Enter a fine-grained GitHub token with Contents: Read and write for mapping.';return;}
+  if(!window.confirm('Publish these public camera snapshots and their comparison metadata to the public gowlettluke/mapping repository, camera-audit-uploads branch? No ArcGIS credentials or image URLs are included.')){token='';return;}
+  const controller=new AbortController(),run=state.version,message=$('cameraAuditStatus'),progress=$('cameraAuditProgress');
+  state.audit=controller;updateButtons();progress.hidden=false;progress.max=audit.parts.length;progress.value=audit.uploaded.size;
+  message.textContent='Uploading camera audit to GitHub...';
+  try{
+    const url=await uploadCameraAudit(audit,token,{signal:controller.signal,onProgress:(done,total)=>{
+      if(run===state.version){progress.value=done;message.textContent='Uploaded '+done+' / '+total+' ZIP parts...';}
+    }});
+    if(run!==state.version)return;
+    const link=$('cameraAuditLink');link.href=url;link.hidden=false;message.textContent='GitHub confirmed all '+audit.parts.length+' ZIP parts. Share the audit folder link for comparison.';
+  }catch(error){if(run===state.version)message.textContent=(controller.signal.aborted?'Upload cancelled.':errorText(error))+' '+audit.uploaded.size+' / '+audit.parts.length+' parts confirmed.';}
+  finally{token='';if(run===state.version){state.audit=null;progress.hidden=true;updateButtons();}}
+}
+
 const feedCards=new Map();
 function cameraSourceControl(result,card){
   const spec=result.id==='gauges'?CONFIG.arcgis.gauges:CONFIG.arcgis.cameras.find(spec=>'camera-'+spec.key===result.id);card.source?.remove();card.source=null;
@@ -270,6 +316,7 @@ for(const role of ['warning','radar'])$(role+'Item').addEventListener('change',(
 for(const [id,kind] of [['refreshAreas','areas'],['refreshReport','report'],['refreshCameras','cameras'],['refreshGauges','gauges'],['refreshRadar','radar'],['refreshInfrastructure','infrastructure']])$(id).addEventListener('click',()=>void refreshSection(kind));
 $('generate').addEventListener('click',generate);$('cancelGenerate').addEventListener('click',()=>state.gen?.abort());$('cameraPdf').addEventListener('click',()=>makePdf('cameras'));$('gaugePdf').addEventListener('click',()=>makePdf('gauges'));for(const id of ['cancelPdf','cancelGaugePdf'])$(id).addEventListener('click',()=>state.pdf?.abort());$('scanFloods').addEventListener('click',scanFlood);$('floodChoice').addEventListener('change',()=>{invalidate();showFloodNotice();status(readyStatus());});
 $('reportEditor').addEventListener('input',()=>{preview();$('reportStatus').textContent='Edited report text. Copy includes your changes.';});$('reportEditor').addEventListener('copy',richCopyEvent);$('copyReport').addEventListener('click',copyReport);$('resetReport').addEventListener('click',()=>{$('reportEditor').value=state.originalReport;preview();$('reportStatus').textContent='Generated text restored.';});
+$('collectCameraAudit').addEventListener('click',makeCameraAudit);$('cancelCameraAudit').addEventListener('click',()=>state.audit?.abort());$('downloadCameraAudit').addEventListener('click',()=>{const a=state.auditArchive;if(a)download(a.archive,'camera-audit-'+a.id+'.zip');});$('uploadCameraAudit').addEventListener('click',sendCameraAudit);
 showSession(demo);
 if(demo){$('feedPanel').hidden=true;$('demoBanner').hidden=false;$('demoNoWarning').hidden=false;$('account').textContent='Offline demonstration';status('DEMO: Generate maps to test synthetic outputs.');$('floodStatus').textContent='Demo uses one synthetic warning area.';}else if($('orgPrefix').value)void connect(true);
 updateButtons();

@@ -43,22 +43,32 @@ export function selectCameras(cameras,masks){
     return true;
   }).sort((a,b)=>a.sourceLabel.localeCompare(b.sourceLabel)||a.name.localeCompare(b.name));
 }
-export async function discoverCameras(connection,masks,signal){
+export async function discoverCameraCatalogue(connection,signal){
   checkAbort(signal);
-  const notices=[];
+  const notices=[],sources=[];
   const [collections,seq]=await Promise.all([
     connection.cameraCollections(signal),
     loadSeqViews(signal).catch(()=>{checkAbort(signal);notices.push('Local SEQ Weather catalogue unavailable.');return [];})
   ]);
   checkAbort(signal);
-  let publicRows=[];
+  let publicRows=[],trafficStatus='ok';
   try{publicRows=normaliseCameras(await json(CONFIG.publicSources.trafficCameras,{signal,timeout:12000}),'tmr','TMR traffic cameras');}
-  catch{try{publicRows=normaliseCameras(await queryArcgis(CONFIG.publicSources.cameraFallback,{signal}),'tmr','TMR traffic cameras');}catch(e){notices.push('TMR traffic cameras: '+errorText(e));}}
-  const rows=[...publicRows];for(const c of collections){if(c.error){notices.push(c.label+': '+errorText(c.error));continue;}try{rows.push(...normaliseCameras(c.collection,c.key,c.label));}catch(e){notices.push(errorText(e));}}
+  catch{checkAbort(signal);try{publicRows=normaliseCameras(await queryArcgis(CONFIG.publicSources.cameraFallback,{signal}),'tmr','TMR traffic cameras');trafficStatus='fallback';}catch(e){checkAbort(signal);trafficStatus='unavailable';notices.push('TMR traffic cameras: '+errorText(e));}}
+  sources.push({source:'tmr',status:trafficStatus,count:publicRows.length});
+  const rows=[...publicRows];
+  for(const c of collections){
+    if(c.error){notices.push(c.label+': '+errorText(c.error));sources.push({source:c.key,status:'unavailable',count:0});continue;}
+    try{const views=normaliseCameras(c.collection,c.key,c.label);rows.push(...views);sources.push({source:c.key,status:views.length?'ok':'empty',count:views.length});}
+    catch(e){notices.push(errorText(e));sources.push({source:c.key,status:'unavailable',count:0});}
+  }
+  sources.push({source:'seq',status:seq.length?'ok':'unavailable',count:seq.length});
   checkAbort(signal);
+  return {cameras:rows.concat(seq),notices,sources};
+}
+export async function discoverCameras(connection,masks,signal){
+  const {cameras,notices}=await discoverCameraCatalogue(connection,signal);
   // Existing feeds win exact URL matches. Compare mirrors only inside the footprint.
-  const cameras=removeSeqMirrors(selectCameras(rows.concat(seq),masks));
-  return {cameras,notices};
+  return {cameras:removeSeqMirrors(selectCameras(cameras,masks)),notices};
 }
 export const CAMERA_PHOTO_FILTERS={
   all:{label:'Include all cameras',maxHours:null,verifiedOnly:false},
@@ -102,8 +112,8 @@ function uniquePhotos(results){
   const included=results.filter(r=>survivors.has(r)).map(({signature,...entry})=>entry);
   return {included,duplicates,recovered:included.filter(r=>r.route==='print').length};
 }
-export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter}={}){
-  checkAbort(signal);const selected=normalisePhotoFilter(filter,profile);
+export async function retrievePhotos(cameras,{connection=null,signal,onProgress=()=>{},now=Date.now(),profile='thunderstorm',filter,audit=false}={}){
+  checkAbort(signal);const selected=audit?'all':normalisePhotoFilter(filter,profile);
   async function loadPhoto(camera,eligibility){
     let image,route='direct',failure='invalid';
     try{
@@ -121,9 +131,9 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       checkAbort(signal);failure='invalid';
       if(route==='direct'){if(!blob?.size)throw new Error('Empty photograph');image=await imageFromBlob(blob);}
       if(!(image?.width>0&&image?.height>0))throw new Error('Photograph could not be decoded');
-      const scale=Math.min(1,1000/image.width,680/image.height),c=canvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale))),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);
+      const scale=Math.min(1,(audit?640:1000)/image.width,(audit?480:680)/image.height),c=canvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale))),ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);
       const data=c.toDataURL('image/jpeg',.80);checkAbort(signal);
-      return {camera,route,signature:signatureFromCanvas(c),photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
+      return {camera,route,signature:audit?null:signatureFromCanvas(c),photo:{data,width:c.width,height:c.height,capturedAt:eligibility.capturedAt,retrievedAt:new Date()}};
     }catch(error){checkAbort(signal);return {camera,excluded:'unavailable',failure};}
     finally{image?.close?.();}
   }
@@ -134,7 +144,7 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       const eligible=photoEligibility(camera,now,selected);
       if(!eligible.included)return {camera,excluded:eligible.reason};
       const first=await loadPhoto(camera,eligible);
-      if(first.photo)return first;
+      if(audit||first.photo)return first;
       for(let mirror=camera.seqMirror;mirror;mirror=mirror.seqMirror){
         checkAbort(signal);
         const backup=photoEligibility(mirror,now,selected);
@@ -145,6 +155,7 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       return first;
     }finally{onProgress(++completed,cameras.length);}
   });
+  if(audit)return {entries:results.map(({signature,...entry})=>entry)};
   return {...uniquePhotos(results),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};
 }
 export function markerPositions(points,width,height,spacing=28){const placed=[];for(const [ax,ay] of points){let picked=null;
