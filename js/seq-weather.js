@@ -153,7 +153,7 @@ export function removeSeqMirrors(rows){
         viewName(c.name)===viewName(cameraTitle(member).name)&&metres(c.point,member.point)<=40);
       return matches.length===1?matches:[];
     });
-    if(present.length<2||present.some(c=>hidden.has(c)||mirrors.has(c))||
+    if(present.length<2||(group.members.length>2&&present[0].id!==group.members[0].id)||present.some(c=>hidden.has(c)||mirrors.has(c))||
       present.some(a=>present.some(b=>metres(a.point,b.point)>group.maxGap)))continue;
     for(let i=1;i<present.length;i++)pair(present[i-1],present[i]);
   }
