@@ -1,4 +1,5 @@
 import {checkAbort,clean,json} from './utils.js';
+import {manifestCameraAliases} from './camera-manifest-aliases.js';
 
 // Restrict the print fallback to the two public still forms in the catalogue.
 // No arbitrary parameters, authentication, GIF or history requests.
@@ -140,27 +141,43 @@ export function removeSeqMirrors(rows){
     mirrors.set(camera,seq);
     hidden.add(seq);
   }
+  // Metadata-audited aliases: exact IDs, full labels and nearby audited pins.
+  // No inference based solely on proximity, image dimensions or view count.
+  // Keep aliases as backup images rather than deleting source records.
+  function metres(a,b){
+    return Math.hypot((a[0]-b[0])*Math.cos(b[1]*Math.PI/180),a[1]-b[1])*111320;
+  }
+  for(const group of manifestCameraAliases){
+    const present=group.members.flatMap(member=>{
+      const matches=cameras.filter(c=>c.id===member.id&&c.source===member.source&&
+        viewName(c.name)===viewName(cameraTitle(member).name)&&metres(c.point,member.point)<=40);
+      return matches.length===1?matches:[];
+    });
+    if(present.length<2||present.some(c=>hidden.has(c)||mirrors.has(c))||
+      present.some(a=>present.some(b=>metres(a.point,b.point)>group.maxGap)))continue;
+    for(let i=1;i<present.length;i++)pair(present[i-1],present[i]);
+  }
   // Reserve visually confirmed original TMR feeds before generic label matches.
   for(const seq of cameras){
-    if(seq.source!=='seq')continue;
+    if(seq.source!=='seq'||hidden.has(seq)||mirrors.has(seq))continue;
     const name=viewName(seq.name);
-    const match=originals.find(o=>!mirrors.has(o.camera)&&confirmedTrafficMatch(o,seq,name));
+    const match=originals.find(o=>!hidden.has(o.camera)&&!mirrors.has(o.camera)&&confirmedTrafficMatch(o,seq,name));
     if(match)pair(match.camera,seq);
   }
   // Reserve exact matches before considering any shortened names.
   const remaining=[];
   for(const seq of cameras){
-    if(seq.source!=='seq'||hidden.has(seq))continue;
+    if(seq.source!=='seq'||hidden.has(seq)||mirrors.has(seq))continue;
     const name=viewName(seq.name);
     if(!name)continue;
-    const match=originals.find(o=>!mirrors.has(o.camera)&&exactView(o,seq,name));
+    const match=originals.find(o=>!hidden.has(o.camera)&&!mirrors.has(o.camera)&&exactView(o,seq,name));
     if(match)pair(match.camera,seq);
     else remaining.push({seq,name});
   }
   // Only merge alternate labels when both records have a single possible partner.
   const matches=new Map(),counts=new Map();
   for(const {seq,name} of remaining){
-    const candidates=originals.filter(o=>!mirrors.has(o.camera)&&locationMatch(o,seq,name));
+    const candidates=originals.filter(o=>!hidden.has(o.camera)&&!mirrors.has(o.camera)&&locationMatch(o,seq,name));
     for(const {camera} of candidates)counts.set(camera,(counts.get(camera)||0)+1);
     if(candidates.length===1)matches.set(seq,candidates[0].camera);
   }
@@ -172,7 +189,7 @@ export function removeSeqMirrors(rows){
     viewName(c.name)==='lockyer creek forest hill fernvale road glenore grove view 2');
   const copy=cameras.find(c=>c.source==='seq'&&c.id==='seq:fetch_55'&&
     viewName(c.name)==='lockyer creek forest hill fernvale road glenore grove');
-  if(bridge&&copy&&Math.hypot((bridge.point[0]-copy.point[0])*Math.cos(bridge.point[1]*Math.PI/180),bridge.point[1]-copy.point[1])*111320<=150){
+  if(bridge&&copy&&!mirrors.has(bridge)&&!mirrors.has(copy)&&Math.hypot((bridge.point[0]-copy.point[0])*Math.cos(bridge.point[1]*Math.PI/180),bridge.point[1]-copy.point[1])*111320<=150){
     // Prefer the Lockyer Valley-labelled bridge unless an existing original
     // has already matched the Somerset copy. Keep both as fallback URLs.
     // Do not merge two independently matched ArcGIS originals without evidence.
