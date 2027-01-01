@@ -134,12 +134,15 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       const eligible=photoEligibility(camera,now,selected);
       if(!eligible.included)return {camera,excluded:eligible.reason};
       const first=await loadPhoto(camera,eligible);
-      if(first.photo||!camera.seqMirror)return first;
-      checkAbort(signal);
-      const backup=photoEligibility(camera.seqMirror,now,selected);
-      if(!backup.included)return first;
-      const alternate=await loadPhoto(camera.seqMirror,backup);
-      return alternate.photo?alternate:first;
+      if(first.photo)return first;
+      for(let mirror=camera.seqMirror;mirror;mirror=mirror.seqMirror){
+        checkAbort(signal);
+        const backup=photoEligibility(mirror,now,selected);
+        if(!backup.included)continue;
+        const alternate=await loadPhoto(mirror,backup);
+        if(alternate.photo)return alternate;
+      }
+      return first;
     }finally{onProgress(++completed,cameras.length);}
   });
   return {...uniquePhotos(results),stale:results.filter(r=>r.excluded==='stale').length,unverified:results.filter(r=>r.excluded==='unverified').length,unavailable:results.filter(r=>r.excluded==='unavailable').length,failures:Object.fromEntries(['network','source','timeout','invalid','fallback'].map(reason=>[reason,results.filter(r=>r.failure===reason).length])),filter:selected};

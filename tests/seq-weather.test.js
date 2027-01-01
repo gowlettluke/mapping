@@ -287,3 +287,60 @@ test('reordered bridge descriptions need one nearby match with the same road, wa
   assert.deepEqual(removeSeqMirrors([three,bremer]),[{...three,seqMirror:bremer}]);
   assert.equal(removeSeqMirrors([{...three,name:three.name.replace('Three','Five')},bremer]).length,2);
 });
+
+test('visual audit: twelve SEQ copies resolve to their original TMR camera first',()=>{
+  const pairs=[[141,64],[124,146],[128,167],[136,53],[127,68],[138,66],[122,54],[132,67],[144,70],[126,69],[123,113],[133,119]];
+  for(const [s,t] of pairs){
+    const seq=views.find(c=>c.id==='seq:fetch_'+s);
+    const name=s===122?'Alexandra Headland - Alexandra Parade & Parker Street - South':seq.name;
+    const traffic={...seq,id:'tmr:'+t,name,source:'tmr',url:'https://example.org/tmr-'+t+'.jpg'};
+    // A matching council record must not take priority over a confirmed TMR source.
+    const council={...traffic,id:'flood:'+t,source:'flood',url:'https://example.org/flood-'+t+'.jpg'};
+    const result=removeSeqMirrors([council,seq,traffic]);
+    assert.equal(result.length,2);
+    assert.equal(result.find(c=>c.source==='tmr').seqMirror,seq);
+    assert.equal(result.find(c=>c.source==='flood').seqMirror,undefined);
+    assert.deepEqual(removeSeqMirrors([seq]),[seq]);
+  }
+});
+test('visual audit: Glenore Grove bridge duplicates collapse but road approach remains',async t=>{
+  const get=id=>views.find(c=>c.id==='seq:fetch_'+id);
+  const bridge=get(104),copy=get(55),approach=get(103);
+  for(const rows of [[copy,approach,bridge],[bridge,copy,approach]]){
+    const result=removeSeqMirrors(rows);
+    assert.deepEqual(result.map(c=>c.id).sort(),[approach.id,bridge.id].sort());
+    assert.equal(result.find(c=>c.id===bridge.id).seqMirror,copy);
+    assert.equal(result.find(c=>c.id===approach.id).seqMirror,undefined);
+  }
+  assert.deepEqual(removeSeqMirrors([copy]),[copy]);
+  assert.deepEqual(removeSeqMirrors([bridge]),[bridge]);
+  assert.equal(removeSeqMirrors([bridge,{...copy,name:copy.name+' West'}]).length,2);
+  assert.equal(removeSeqMirrors([bridge,{...copy,point:[153,-27.8]}]).length,2);
+  const calls=[];
+  const arc={...bridge,id:'flood:bridge',source:'flood',url:'https://example.org/glenore.jpg'};
+  const result=removeSeqMirrors([copy,approach,arc,bridge]);
+  const primary=result.find(c=>c.source==='flood');
+  assert.equal(result.length,2);
+  assert.equal(primary.seqMirror.id,bridge.id);
+  assert.equal(primary.seqMirror.seqMirror,copy);
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    return url===copy.url?new Response('photo'):new Response('',{status:503});
+  });
+  const old=globalThis.createImageBitmap;
+  globalThis.createImageBitmap=async()=>({width:320,height:180});
+  t.after(()=>{globalThis.createImageBitmap=old;});
+  setCanvasFactory((w,h)=>({width:w,height:h,getContext:()=>({drawImage(){},fillRect(){}}),toDataURL:()=> 'data:image/jpeg;base64,dGVzdA=='}));
+  const photos=await retrievePhotos([primary],{filter:'all'});
+  assert.deepEqual(calls,[arc.url,bridge.url,copy.url]);
+  assert.equal(photos.included.length,1);
+  assert.equal(photos.included[0].camera,copy);
+});
+test('visual audit: distinct angles and offline placeholder camera IDs are not permanently merged',()=>{
+  const get=id=>views.find(c=>c.id==='seq:fetch_'+id);
+  for(const ids of [[215,216],[197,198],[31,129,137,140],[179,180,181],[167,168,169],[203,204],[211,212],[188,189],[184,185],[240,241],[117,118],[152,153],[157,158,159]]){
+    const rows=ids.map(get);
+    assert.ok(rows.every(Boolean));
+    assert.deepEqual(removeSeqMirrors(rows),rows);
+  }
+});

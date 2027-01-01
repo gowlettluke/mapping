@@ -52,6 +52,30 @@ function nearby([x,y],[lon,lat]){
   const east=(x-lon)*Math.cos(lat*Math.PI/180);
   return Math.hypot(east,y-lat)*111320<=75;
 }
+// These twelve public views were visually confirmed on 2027-01-01.
+// IDs are not enough on their own: also check the view label and coordinates.
+const confirmedTrafficViews=new Map([
+  ['seq:fetch_141','tmr:64'],
+  ['seq:fetch_124','tmr:146'],
+  ['seq:fetch_128','tmr:167'],
+  ['seq:fetch_136','tmr:53'],
+  ['seq:fetch_127','tmr:68'],
+  ['seq:fetch_138','tmr:66'],
+  ['seq:fetch_122','tmr:54'],
+  ['seq:fetch_132','tmr:67'],
+  ['seq:fetch_144','tmr:70'],
+  ['seq:fetch_126','tmr:69'],
+  ['seq:fetch_123','tmr:113'],
+  ['seq:fetch_133','tmr:119']
+]);
+function confirmedTrafficMatch(original,seq,name){
+  if(original.camera.source!=='tmr'||confirmedTrafficViews.get(seq.id)!==original.camera.id||
+    !nearby(original.camera.point,seq.point))return false;
+  if(seq.id==='seq:fetch_122')return name==='alexandra parade parker street'&&
+    /^alexandra headland alexandra parade parker street(?: intersection)? south(?: 4572)?$/.test(original.name);
+  return !!name&&original.name===name;
+}
+
 // Confirmed mirror at Boonah. The council's URL spells Gully differently
 // and SEQ Weather appends the street and town. Prefer this known pair.
 function exactView(original,seq,name){
@@ -116,10 +140,17 @@ export function removeSeqMirrors(rows){
     mirrors.set(camera,seq);
     hidden.add(seq);
   }
+  // Reserve visually confirmed original TMR feeds before generic label matches.
+  for(const seq of cameras){
+    if(seq.source!=='seq')continue;
+    const name=viewName(seq.name);
+    const match=originals.find(o=>!mirrors.has(o.camera)&&confirmedTrafficMatch(o,seq,name));
+    if(match)pair(match.camera,seq);
+  }
   // Reserve exact matches before considering any shortened names.
   const remaining=[];
   for(const seq of cameras){
-    if(seq.source!=='seq')continue;
+    if(seq.source!=='seq'||hidden.has(seq))continue;
     const name=viewName(seq.name);
     if(!name)continue;
     const match=originals.find(o=>!mirrors.has(o.camera)&&exactView(o,seq,name));
@@ -134,5 +165,20 @@ export function removeSeqMirrors(rows){
     if(candidates.length===1)matches.set(seq,candidates[0].camera);
   }
   for(const [seq,camera] of matches)if(counts.get(camera)===1)pair(camera,seq);
-  return cameras.filter(c=>!hidden.has(c)).map(c=>mirrors.has(c)?{...c,seqMirror:mirrors.get(c)}:c);
+  // Visual audit: Somerset fetch_55 and Lockyer Valley fetch_104 show
+  // the same bridge, with offset pins and different crops. fetch_103 is the
+  // separate road approach and must not be grouped with the bridge.
+  const bridge=cameras.find(c=>c.source==='seq'&&c.id==='seq:fetch_104'&&
+    viewName(c.name)==='lockyer creek forest hill fernvale road glenore grove view 2');
+  const copy=cameras.find(c=>c.source==='seq'&&c.id==='seq:fetch_55'&&
+    viewName(c.name)==='lockyer creek forest hill fernvale road glenore grove');
+  if(bridge&&copy&&Math.hypot((bridge.point[0]-copy.point[0])*Math.cos(bridge.point[1]*Math.PI/180),bridge.point[1]-copy.point[1])*111320<=150){
+    // Prefer the Lockyer Valley-labelled bridge unless an existing original
+    // has already matched the Somerset copy. Keep both as fallback URLs.
+    // Do not merge two independently matched ArcGIS originals without evidence.
+    if(!hidden.has(copy))pair(bridge,copy);
+    else if(!hidden.has(bridge))pair(copy,bridge);
+  }
+  function attach(camera){return mirrors.has(camera)?{...camera,seqMirror:attach(mirrors.get(camera))}:camera;}
+  return cameras.filter(c=>!hidden.has(c)).map(attach);
 }
