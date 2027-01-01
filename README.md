@@ -102,10 +102,3 @@ Official current event/council allocations still take priority. If those are una
 ### Independent section refreshes
 
 Generate maps still refreshes all products and establishes the warning footprint. Individual controls refresh radar, infrastructure, report text, cameras, river gauges, and affected-area/district analysis against that saved footprint. Refreshed maps and report text identify the original warning-area time separately from the refresh time. Generate maps again to obtain the latest warning extent. Refreshing report text replaces edits; refreshing other sections does not. Camera and gauge refreshes are disabled during PDF generation. Switching warning selection cancels pending section requests.
-
-
-### All-camera visual audit
-
-After ArcGIS sign-in, expand **Camera audit — all cameras** in the camera panel and select **Export all cameras**. It enumerates all TMR, Queensland flood, BCC and SEQ Weather views without using the warning boundary, age filters, URL deduplication or the permanent mirror list. Photos are fetched through the normal authorised image retrieval paths and resized to at most 640 × 480 pixels. The ZIP contains numbered JPEGs, source IDs, camera names, coordinates, capture/retrieval times, unavailable records and feed coverage in `manifest.json`. No source image URLs, ArcGIS credentials, user identity or raw service records are included.
-
-The export is downloaded locally first. To publish authorised public snapshots directly, enter a short-lived fine-grained GitHub personal access token scoped only to this repository with Contents: Read and write, then select **Upload audit to GitHub** and confirm. The browser sends the token only to api.github.com; it is not stored. Audits go to the separate `camera-audit-uploads` branch under `camera-audits/<timestamp>/`, never to main. Larger exports are split into ZIP parts, each with the full manifest. This is a manual audit, not a scheduled backup or a modification to the standard camera PDF.
