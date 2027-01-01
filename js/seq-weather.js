@@ -71,6 +71,38 @@ function extendedLocation(a,b){
   return !direction.test(extra)&&!viewDetail.test(extra);
 }
 
+// Confirmed pairs can have offset pins. Require both full labels and the
+// catalogue ID, and still apply the one-to-one check inside the warning.
+const confirmedFloodViews=new Map([
+  ['seq:fetch_14',['churchbank weir','churchbank weir peak crossing churchbank weir road mutdapilly']],
+  ['seq:fetch_232',['cunningham highway at bridge over warrill creek','warrill creek cunningham highway amberley']]
+]);
+
+// "Main Rd at Three Mile Bridge over Example Creek" may also be listed
+// as "Example Creek Three Mile Bridge - Main Road, Town". Keep named bridges.
+function crossingName(name){
+  const match=/^(.+ (?:road|highway|street|drive|avenue|boulevard)) (?:at )?(?:(.+) )?bridge over (.+ (?:creek|river|brook))$/.exec(name);
+  if(!match)return '';
+  const [,road,bridge,water]=match;
+  return [water,bridge&&bridge+' bridge',road].filter(Boolean).join(' ');
+}
+
+function reorderedCrossing(roadFirst,waterFirst,rawLabel){
+  const crossing=crossingName(roadFirst);
+  if(!crossing)return false;
+  // Only a comma-delimited locality can follow the complete crossing.
+  return waterFirst===crossing||(viewName(rawLabel.split(',')[0])===crossing&&extendedLocation(crossing,waterFirst));
+}
+
+function locationMatch(original,seq,name){
+  const flood=original.camera.source==='flood';
+  const known=confirmedFloodViews.get(seq.id);
+  if(flood&&known&&original.name===known[0]&&name===known[1])return true;
+  if(!nearby(original.camera.point,seq.point))return false;
+  if(extendedLocation(original.name,name))return true;
+  return flood&&(reorderedCrossing(original.name,name,seq.name)||reorderedCrossing(name,original.name,original.camera.name));
+}
+
 export function removeSeqMirrors(rows){
   const cameras=rows.map(cameraTitle);
   const originals=cameras.filter(c=>c.source!=='seq').map(camera=>({camera,name:viewName(camera.name)}));
@@ -89,10 +121,10 @@ export function removeSeqMirrors(rows){
     if(match)pair(match.camera,seq);
     else remaining.push({seq,name});
   }
-  // Only merge extensions when both records have a single possible partner.
+  // Only merge alternate labels when both records have a single possible partner.
   const matches=new Map(),counts=new Map();
   for(const {seq,name} of remaining){
-    const candidates=originals.filter(o=>!mirrors.has(o.camera)&&nearby(o.camera.point,seq.point)&&extendedLocation(o.name,name));
+    const candidates=originals.filter(o=>!mirrors.has(o.camera)&&locationMatch(o,seq,name));
     for(const {camera} of candidates)counts.set(camera,(counts.get(camera)||0)+1);
     if(candidates.length===1)matches.set(seq,candidates[0].camera);
   }

@@ -243,3 +243,47 @@ test('exact mirrors win before extensions and ambiguous nearby extensions remain
   assert.equal(result[0].seqMirror.id,'s3');
   assert.equal(result[1].id,'s1');
 });
+
+test('Bremer report keeps three views from five entries despite offset pins and reversed names',async t=>{
+  const entries=[
+    ['fetch_14','Churchbank Weir'],
+    ['fetch_232','Cunningham Highway at bridge over Warrill Creek'],
+    ['fetch_227','Old Toowoomba Road at Three Mile Bridge over Bremer River']
+  ];
+  const local={...catalogue,views:catalogue.views.filter(v=>['fetch_14','fetch_232'].includes(v.id))};
+  const features=entries.map(([id,name],i)=>{
+    const [lon,lat]=views.find(c=>c.id==='seq:'+id).point;
+    // Simulate a pin beyond the ordinary 75 m radius for the two confirmed pairs.
+    return {geometry:{type:'Point',coordinates:[lon+.002,lat]},properties:{Location_Name:name,image_url:'https://example.org/'+i+'.jpg'}};
+  });
+  const arcgis={cameraCollections:async()=>[{key:'flood',label:'Queensland flood cameras',collection:{features}}]};
+  feed(t,local);
+  const {cameras}=await discoverCameras(arcgis,[state]);
+  assert.deepEqual(cameras.map(c=>c.name),entries.map(e=>e[1]));
+  assert.deepEqual(cameras.map(c=>c.seqMirror?.id),['seq:fetch_14','seq:fetch_232',undefined]);
+  for(const original of cameras.slice(0,2)){
+    const {seqMirror:seq,...arc}=original;
+    assert.deepEqual(removeSeqMirrors([seq]),[seq]);
+    for(const other of [{...arc,name:arc.name+' - East'},{...arc,source:'tmr'}])
+      assert.equal(removeSeqMirrors([other,seq]).length,2);
+    assert.equal(removeSeqMirrors([arc,{...seq,id:'seq:other'}]).length,2);
+    assert.equal(removeSeqMirrors([arc,{...seq,name:seq.name+' #2'}]).length,2);
+    assert.equal(removeSeqMirrors([arc,{...arc,url:'https://example.org/other.jpg'},seq]).length,3);
+  }
+});
+
+test('reordered bridge descriptions need one nearby match with the same road, waterway and view',()=>{
+  const arc={...camera,source:'flood',id:'arc:1',name:'Main Rd at bridge over Example Ck'};
+  const seq={...camera,name:'Example Creek - Main Road, Anytown'};
+  for(const rows of [[arc,seq],[seq,arc]])assert.deepEqual(removeSeqMirrors(rows),[{...arc,seqMirror:seq}]);
+  assert.equal(removeSeqMirrors([{...arc,name:seq.name},{...seq,name:arc.name}]).length,1);
+  for(const name of ['Other Creek - Main Road','Example Creek - Other Road','Example Creek - Main Road, West',
+    'Example Creek - Main Road #2','Example Creek - Main Road, Anytown - Upstream','Example Creek - Main Road, Camera A'])
+    assert.equal(removeSeqMirrors([arc,{...seq,name}]).length,2,name);
+  assert.equal(removeSeqMirrors([arc,{...seq,point:[arc.point[0],arc.point[1]+76/111320]}]).length,2);
+  assert.equal(removeSeqMirrors([arc,seq,{...seq,id:'other',name:'Example Creek - Main Road'}]).length,3);
+  const bremer=views.find(c=>c.id==='seq:fetch_227');
+  const three={...arc,point:bremer.point,name:'Old Toowoomba Road at Three Mile Bridge over Bremer River'};
+  assert.deepEqual(removeSeqMirrors([three,bremer]),[{...three,seqMirror:bremer}]);
+  assert.equal(removeSeqMirrors([{...three,name:three.name.replace('Three','Five')},bremer]).length,2);
+});
