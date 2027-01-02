@@ -10,115 +10,79 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Match live rainfall station IDs to official coordinates and LGAs
+      - name: Test public map responses, CORS and rainfall schema
         shell: bash
         run: |
           python -u - <<'PY'
-          import ftplib,urllib.request,urllib.parse,json,re,io,csv,datetime,collections,concurrent.futures,html
-          now=datetime.datetime.now(datetime.timezone.utc)
-          def get(url):
-              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept':'*/*'}),timeout=25) as r:return r.read(60_000_000)
-          def query(base,params):
-              d=json.loads(get(base+'/query?'+urllib.parse.urlencode(params)))
-              if 'error' in d:raise ValueError(d['error'].get('message'))
-              return d
-          def key(s):
-              s=str(s).strip()
-              return str(int(s)) if s.isdigit() else None
-          def dms(s):
-              a=s[:-1]; v=int(a[:-4])+int(a[-4:-2])/60+int(a[-2:])/3600
-              return -v if s[-1]=='S' else v
-          def directories():
-              refs=collections.defaultdict(set); names=collections.defaultdict(set)
-              for sec in (1,2):
-                  try:
-                      t=html.unescape(re.sub(r'<[^>]*>','',get('https://www.bom.gov.au/qld/flood/networks/section'+str(sec)+'.shtml').decode('utf-8','replace')))
-                      n=0
-                      for line in t.splitlines():
-                          m=re.match(r'^\s*(\d{6})\s+(.+?)\s+(\d{6}S)\s+(\d{7}E)\s*$',line)
+          import urllib.request,urllib.error,html.parser,re,datetime,concurrent.futures,collections
+          origin='https://gowlettluke.github.io'
+          regions=['gulf','north','tvl2mck','widebay','seast','west','border']
+          class Page(html.parser.HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True);self.images={};self.maps=collections.defaultdict(list);self.current=None
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='img' and a.get('id'):self.images[a['id'].lower()]=a
+                  if tag=='map':self.current=a.get('name',a.get('id'))
+                  if tag=='area' and self.current:self.maps[self.current].append(a.get('onmouseover',''))
+              def handle_endtag(self,tag):
+                  if tag=='map':self.current=None
+          # Explicit six-field pattern; only numeric, nonnegative rain values.
+          pattern=re.compile(r"""(?:PopupRain|Flood\.popupRain)\s*\(\s*"([^"]+)"\s*,\s*'(\d{4,7})'\s*,\s*'(-?[\d.]+)'\s*,\s*'(-?[\d.]+)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'""",re.I)
+          def probe(region):
+              url='https://www.bom.gov.au/qld/flood/'+region+'.shtml'
+              try:
+                  req=urllib.request.Request(url,headers={'Origin':origin,'User-Agent':'Mozilla/5.0','Accept':'text/html'})
+                  with urllib.request.urlopen(req,timeout=20) as r:
+                      raw=r.read(4_000_001); headers=r.headers; final=r.url;status=r.status
+                  acao=headers.get('Access-Control-Allow-Origin')
+                  p=Page();p.feed(raw.decode('utf-8','replace'))
+                  stamp=re.search(r'This page was created at\s*(?:<strong[^>]*>)?\s*(\d{1,2}):(\d{2})\s+on\s+\w+\s+(\d{1,2})\s+(\w+)\s+(\d{4})\s*\(UTC\)',raw.decode('utf-8','replace'),re.I)
+                  records={}
+                  for period,img in [('since9am','since'),('lastHour','m1hr')]:
+                      mid=p.images.get(img,{}).get('usemap','').lstrip('#')
+                      rows={}
+                      for handler in p.maps.get(mid,[]):
+                          m=pattern.search(handler)
                           if not m:continue
-                          k=key(m[1]); pt=(dms(m[4]),dms(m[3])); refs[k].add(pt);names[k].add(re.split(r'\s{2,}',m[2])[0].strip());n+=1
-                      print('DIRECTORY section',sec,'rows',n,'unique IDs cumulative',len(refs))
-                  except Exception as e: print('DIRECTORY error',sec,type(e).__name__,str(e))
-              return refs,names
-          def live():
-              products={}
-              with ftplib.FTP('ftp.bom.gov.au',timeout=25) as f:
-                  f.login();f.cwd('/anon/gen/fwo');listing=f.nlst()
-                  for code in ['IDQ65900','IDQ65901']:
-                      n=max(x for x in listing if re.fullmatch(code+r'_\d{14}\.hcs',x))
-                      buf=io.BytesIO();f.retrbinary('RETR '+n,buf.write)
-                      lines=buf.getvalue().decode('utf-8-sig','replace').splitlines()
-                      print('LIVE header',[s for s in lines if s.startswith('# HEADER: Data Fields')][:1])
-                      stations={}; malformed=0
-                      for row in csv.reader(s for s in lines if s.strip() and not s.startswith('#')):
-                          if len(row)<8 or row[1].strip()!='RN' or row[3].strip()!='SR':continue
-                          k=key(row[4])
-                          try:t=datetime.datetime.fromisoformat(row[5].strip().replace('Z','+00:00').replace('z','+00:00'));v=float(row[6])
-                          except (ValueError,TypeError):malformed+=1;continue
-                          if not k or t.tzinfo is None or not 0<=v<10000:malformed+=1;continue
-                          if k not in stations or t>stations[k][0]:stations[k]=(t,v)
-                      products[code]=stations
-                      print('LIVE',code,'valid stations',len(stations),'malformed rows',malformed)
-              return products
-          def catalogue():
-              for service in ['FeatureServer','MapServer']:
-                  base='https://hosting.wsapi.cloud.bom.gov.au/arcgis/rest/services/flood/National_Flood_Gauge_Network/'+service+'/4'
-                  try:
-                      rows=[];seen=set()
-                      for offset in range(0,10000,1000):
-                          p={'where':'bom_stn_num IS NOT NULL','geometry':'137.7,-29.3,154.2,-9','geometryType':'esriGeometryEnvelope','inSR':4326,'outSR':4326,'outFields':'bom_stn_num','returnGeometry':'true','f':'geojson','resultOffset':offset,'resultRecordCount':1000}
-                          d=query(base,p);batch=d['features'];rows.extend(batch)
-                          if not d.get('exceededTransferLimit') and len(batch)<1000:break
-                          ids={x.get('id',str(x)) for x in batch}
-                          if not ids-seen:raise ValueError('pagination repeated')
-                          seen.update(ids)
-                      else:raise ValueError('pagination incomplete')
-                      refs=collections.defaultdict(set)
-                      for x in rows:
-                          k=key(x['properties'].get('bom_stn_num'));g=x.get('geometry') or {}
-                          if k and g.get('type')=='Point':refs[k].add(tuple(g['coordinates'][:2]))
-                      print('CATALOGUE',service,'rows',len(rows),'unique IDs',len(refs))
-                      if refs:return refs
-                  except Exception as e:print('CATALOGUE error',service,type(e).__name__,str(e))
-              return {}
-          def lgas():
-              base='https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Boundaries/AdministrativeBoundaries/MapServer/1'
-              count=query(base,{'where':'1=1','returnCountOnly':'true','f':'json'})['count']
-              rows=[]
-              for offset in range(0,count,10):
-                  d=query(base,{'where':'1=1','outFields':'lga','returnGeometry':'true','outSR':4326,'f':'geojson','resultOffset':offset,'resultRecordCount':10,'orderByFields':'OBJECTID'})
-                  rows.extend(d['features'])
-              if len(rows)!=count or len({x['properties']['lga'] for x in rows})!=count:raise ValueError('incomplete LGA coverage')
-              result=[]
-              for f in rows:
-                  g=f['geometry'];polys=[g['coordinates']] if g['type']=='Polygon' else g['coordinates']
-                  for poly in polys:
-                      xs=[p[0] for p in poly[0]];ys=[p[1] for p in poly[0]]
-                      result.append((f['properties']['lga'],(min(xs),min(ys),max(xs),max(ys)),poly))
-              print('LGA source feature count',count,'polygon parts',len(result))
-              return result
-          def inside(pt,ring):
-              x,y=pt;hit=False
-              for a,b in zip(ring,ring[1:]):
-                  if (a[1]>y)!=(b[1]>y) and x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0]:hit=not hit
-              return hit
-          def assign(pt,polys):
-              x,y=pt
-              return {n for n,(a,b,c,d),p in polys if a<=x<=c and b<=y<=d and inside(pt,p[0]) and not any(inside(pt,h) for h in p[1:])}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p:
-              a,b,c,d=[p.submit(fn) for fn in [directories,live,catalogue,lgas]]
-              refs,names=a.result();products=b.result();current=c.result()
-              try:polys=d.result()
-              except Exception as e:print('LGA error',type(e).__name__,str(e));polys=[]
-          for code,stations in products.items():
-              fresh={k:v for k,v in stations.items() if -300<=(now-v[0]).total_seconds()<= (30 if code.endswith('00') else 90)*60}
-              for label,source in [('2022 directory',refs),('current catalogue',current),('combined',{**refs,**current})]:
-                  found=set(stations)&set(source)
-                  unique={k:next(iter(source[k])) for k in found if len(source[k])==1}
-                  assignments={k:assign(pt,polys) for k,pt in unique.items()} if polys else {}
-                  assigned={k:next(iter(v)) for k,v in assignments.items() if len(v)==1}
-                  print('RESULT',code,label,'total',len(stations),'fresh',len(fresh),'exact ID matches',len(found),'unique coordinates',len(unique),'fresh unique coordinates',len(set(fresh)&set(unique)),'unique LGA assigned',len(assigned),'fresh assigned',len(set(fresh)&set(assigned)),'LGAs represented',len(set(assigned.values())),'outside LGA',sum(not v for v in assignments.values()),'multiple LGAs',sum(len(v)>1 for v in assignments.values()))
-              print('UNMATCHED ID format',code,dict(collections.Counter(len(k) for k in set(stations)-set(refs)-set(current))))
-          if not refs and not current:raise SystemExit('No coordinate reference retrieved')
+                          name,st,lat,lon,mm,duration=m.groups()
+                          if re.fullmatch(r'\d+(?:\.\d+)?',mm) and -29.8<=float(lat)<=-9 and 137<=float(lon)<=154.6:
+                              rows[st]=(float(lat),float(lon))
+                      records[period]=rows
+                  print('REGION',region,'HTTP',status,'final',final,'bytes',len(raw),'ACAO',repr(acao),'browser CORS allowed',acao in ('*',origin),'period station counts',{k:len(v) for k,v in records.items()},'source timestamp',stamp.groups() if stamp else None)
+                  return records
+              except Exception as e:
+                  print('REGION',region,'error',type(e).__name__,str(e));return {}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p:results=list(p.map(probe,regions))
+          for period in ['since9am','lastHour']:
+              rows=collections.defaultdict(set)
+              for r in results:
+                  for k,v in r.get(period,{}).items():rows[k].add(v)
+              print('TOTAL',period,'unique stations',len(rows),'conflicting coordinates',sum(len(v)>1 for v in rows.values()))
           PY
+      - name: Test actual browser fetch from mapping origin
+        shell: bash
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install chromium
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+          try {
+            const page=await browser.newPage();
+            const origin='https://gowlettluke.github.io';
+            await page.route(origin+'/rainfall-cors-test',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Direct rainfall probe</title>'}));
+            await page.goto(origin+'/rainfall-cors-test');
+            page.on('console',msg=>{if(msg.type()==='error')console.log('BROWSER CONSOLE',msg.text().slice(0,600))});
+            const results=await page.evaluate(async()=>{
+              return Promise.all(['gulf','north','tvl2mck','widebay','seast','west','border'].map(async region=>{
+                try{
+                  const r=await fetch('https://www.bom.gov.au/qld/flood/'+region+'.shtml',{mode:'cors',credentials:'omit',signal:AbortSignal.timeout(20000)});
+                  const body=await r.text();
+                  return {region,ok:r.ok,status:r.status,readable:body.includes('PopupRain')||body.includes('popupRain'),bytes:body.length};
+                }catch(e){return {region,error:e.name+': '+e.message};}
+              }));
+            });
+            for(const r of results)console.log('BROWSER RESULT',JSON.stringify(r));
+          }finally{await browser.close()}
+          JS
