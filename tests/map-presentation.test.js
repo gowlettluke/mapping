@@ -1,4 +1,4 @@
-import {drawLgaBoundaries,labelSpace} from '../js/lga-map.js';
+import {drawLgaBoundaries,labelSpace,labelAnchor,vertexAnchor,placeCallouts} from '../js/lga-map.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boundarySegments,drawMapBase,drawPlaces,drawRoads,mapHeading,drawMapHeading,MAP_TOP,ROAD_STYLES} from '../js/map-presentation.js';
@@ -61,7 +61,7 @@ test('LGA text fits inside one visible piece even with an unusable geographic ce
   assert.equal(box.y,2);
   assert.equal(space(rows,7,2),null,'do not bridge separate pieces');
 });
-test('LGA labels avoid reserved areas and disappear if the full name cannot fit',()=>{
+test('Interior LGA layout leaves blocked areas for the callout pass',()=>{
   const rows=['..........','...####...','...####...','..........','..........'];
   assert.equal(space(rows,6,3),null);
   const box=space(rows,6,2);
@@ -76,4 +76,40 @@ test('shared LGA edges are stroked once per style, with no offscreen paths',()=>
   assert.ok(strokes[0].width>strokes[1].width);
   assert.equal(strokes[1].segments.length,8);
   assert.ok(strokes[1].width<ROAD_STYLES.closed.width);
+});
+
+test('narrow coastal fragments and subpixel islands retain an anchor inside the view',()=>{
+  const pixels=new Uint8ClampedArray(5*4);
+  pixels[7]=15;pixels[15]=180;
+  const {x,y}=labelAnchor(pixels,5,1);
+  assert.deepEqual([x,y],[3.5,.5]);
+  assert.equal(labelAnchor(new Uint8ClampedArray(4),1,1),null);
+  const islands={type:'MultiPolygon',coordinates:[polygon(-20,-30,-18,-28).coordinates,polygon(8,9,8.03,9.02).coordinates]};
+  assert.deepEqual(vertexAnchor(islands,p=>p,10,10),{x:8,y:9,score:0});
+  assert.equal(vertexAnchor(islands,p=>p,5,5),null,'empty space between islands is not an LGA');
+});
+
+test('all crowded LGA names get a distinct readable callout without covering priority labels',()=>{
+  const w=220,h=160,costs=new Float64Array(w*h);
+  for(let y=56;y<66;y++)costs.fill(1e5,y*w+90,y*w+134);
+  const items=Array.from({length:18},(_,i)=>({
+    full:'Council '+i,ax:400+(i%6)*14,ay:300+Math.floor(i/6)*14,
+    formats:[{width:96,height:20,lines:['Council '+i]}]
+  }));
+  const labels=placeCallouts(items,costs.slice(),w,h,4,4);
+  assert.deepEqual(labels.map(l=>l.full),items.map(item=>item.full));
+  assert.deepEqual(labels,placeCallouts(items,costs.slice(),w,h,4,4));
+  for(const [i,a] of labels.entries()){
+    assert.ok(a.x>=2&&a.x+a.bw<=w-2&&a.y>=2&&a.y+a.bh<=h-2);
+    for(const b of [...labels.slice(0,i),{x:90,y:56,bw:44,bh:10}]){
+      assert.ok(a.x+a.bw<=b.x||a.x>=b.x+b.bw||a.y+a.bh<=b.y||a.y>=b.y+b.bh);
+    }
+  }
+});
+
+test('a fully occupied overlay never silently drops an LGA name',()=>{
+  const items=[{full:'Palm Island',ax:1,ay:1,formats:[{width:90,height:22,lines:['PALM ISLAND']}]}];
+  const result=placeCallouts(items,new Float64Array(100*75).fill(1),100,75,4,4);
+  assert.equal(result[0].full,'Palm Island');
+  assert.ok(result[0].cx>=45&&result[0].cy>=11);
 });
