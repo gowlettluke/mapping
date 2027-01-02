@@ -5,10 +5,15 @@ import {renderWebMapPrintImage} from './wms.js';
 
 // Carpentaria publishes extensionless JPEGs. Keep the feed's spelling and
 // space encoding intact. No other API Gateway host, route or query is allowed.
-const carpentariaStill='https://akcl5hth66.execute-api.ap-southeast-2.amazonaws.com/dev/latest/carpentaria?placeName=';
-function isCarpentariaStill(raw){
-  if(typeof raw!=='string'||!raw.startsWith(carpentariaStill))return false;
-  const place=raw.slice(carpentariaStill.length);
+const carpentariaStills=[
+  'https://akcl5hth66.execute-api.ap-southeast-2.amazonaws.com/dev/latest/carpentaria?placeName=',
+  'https://bgnve882ji.execute-api.ap-southeast-2.amazonaws.com/production/latest/Carpentaria?placeName='
+];
+export function isCarpentariaStill(raw){
+  if(typeof raw!=='string')return false;
+  const prefix=carpentariaStills.find(value=>raw.startsWith(value));
+  if(!prefix)return false;
+  const place=raw.slice(prefix.length);
   return place.length<=120&&/^[A-Za-z0-9][A-Za-z0-9_-]*(?:(?:[+]|%20)[A-Za-z0-9_-]+)*$/.test(place);
 }
 

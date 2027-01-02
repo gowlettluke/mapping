@@ -68,6 +68,38 @@ test('Sightmaster fallback accepts only unsigned HTTPS latest-image URLs with a 
 });
 
 const carpentaria='https://akcl5hth66.execute-api.ap-southeast-2.amazonaws.com/dev/latest/carpentaria?placeName=';
+const flinders='https://bgnve882ji.execute-api.ap-southeast-2.amazonaws.com/production/latest/Carpentaria?placeName=Flinders+River';
+test('Carpentaria production URL keeps its exact host, stage, path case and single place name',()=>{
+  for(const address of [flinders,flinders.replace('+','%20')]){
+    const {webMap}=cameraPrintMap(address,1280,720);
+    assert.equal(webMap.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol.url,address);
+  }
+  for(const bad of [
+    flinders.replace('bgnve882ji','akcl5hth66'),flinders.replace('bgnve882ji','anotherapi'),
+    flinders.replace('production','dev'),flinders.replace('Carpentaria','carpentaria'),
+    flinders.replace('production/latest/Carpentaria','dev/latest/carpentaria'),
+    flinders+'&token=secret',flinders+'&placeName=Two',flinders+'%26key%3Dsecret',flinders+'#extra'
+  ])assert.equal(publicCameraImageType(bad),null,bad);
+});
+
+test('only Carpentaria retries a temporary 502 once, without sending HTTP errors to print',async t=>{
+  const old={fetch:globalThis.fetch,createImageBitmap:globalThis.createImageBitmap};
+  t.after(()=>Object.assign(globalThis,old));
+  const calls=[];
+  let exports=0;
+  const connection={cameraImage:async()=>{exports++;throw new Error('unexpected export');}};
+  const run=address=>retrievePhotos([camera('test',address)],{connection,filter:'all'});
+  const badGateway=()=>new Response('Temporary failure',{status:502});
+  globalThis.createImageBitmap=async()=>factory(320,240);
+  globalThis.fetch=async address=>{calls.push(address);return calls.length===2?new Response('image'):badGateway();};
+  assert.equal((await run(flinders)).included.length,1);
+  assert.deepEqual(calls,[flinders,flinders]);
+  assert.equal((await run(flinders)).failures.source,1);
+  assert.equal((await run(url)).failures.source,1);
+  assert.deepEqual(calls,[flinders,flinders,flinders,flinders,url]);
+  assert.equal(exports,0);
+});
+
 test('Carpentaria allows one place name on the exact public still endpoint and keeps its original encoding',()=>{
   for(const place of ['Jenny+Lind','Jenny%20Lind','Caudaroy','Little+Bynoe','Flinders+River','Walkers+Creek+1','Walkers+Creek+2']){
     const address=carpentaria+place;
@@ -89,7 +121,7 @@ test('Carpentaria allows one place name on the exact public still endpoint and k
 });
 
 for(const [name,address] of [['Salt Gully Crossing',saltGully],['Warrill Creek',warrillCreek],
-  ['Jenny Lind Creek',carpentaria+'Jenny+Lind'],['Corduroy Creek',carpentaria+'Caudaroy']]){
+  ['Flinders River',flinders],['Jenny Lind Creek',carpentaria+'Jenny+Lind'],['Corduroy Creek',carpentaria+'Caudaroy']]){
   test(name+' survives a browser fetch failure but an explicit refusal stays excluded',async t=>{
     const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});
     const s=service(),connection={cameraImage:(url,signal)=>renderCameraPrintImage({

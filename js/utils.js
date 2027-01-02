@@ -9,10 +9,19 @@ export function verifiedTime(raw) {
   if(raw==null||raw==='')return null;const n=typeof raw==='number'?(raw<1e11?raw*1000:raw):raw,date=new Date(n);
   return Number.isFinite(date.getTime())&&date.getUTCFullYear()>=2000&&date.getUTCFullYear()<=2100?date:null;
 }
-export async function request(url,{signal,timeout=22000,...options}={}) {
+export async function request(url,{signal,timeout=22000,retryBadGateway=false,...options}={}) {
   const controller=new AbortController(),cancel=()=>controller.abort();checkAbort(signal);signal?.addEventListener('abort',cancel,{once:true});
   const timer=setTimeout(cancel,timeout);
-  try {const response=await fetch(url,{cache:'no-store',...options,signal:controller.signal});if(!response.ok)throw new Error('Request returned HTTP '+response.status);
+  try {
+    const init={cache:'no-store',...options,signal:controller.signal};
+    let response=await fetch(url,init);
+    // A single opt-in retry shares the original GET's deadline and cancellation.
+    if(retryBadGateway&&response.status===502&&(!init.method||init.method==='GET')){
+      await response.body?.cancel();
+      checkAbort(controller.signal);
+      response=await fetch(url,init);
+    }
+    if(!response.ok)throw new Error('Request returned HTTP '+response.status);
     const body=await response.arrayBuffer();return new Response(body,{status:response.status,headers:response.headers});}
   finally {clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }

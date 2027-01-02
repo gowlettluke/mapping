@@ -4,7 +4,7 @@ import {json,request,imageFromBlob,canvas,clean,verifiedTime,checkAbort,pooled,e
 import {queryArcgis} from './sources.js';
 import {maskContains} from './raster.js';
 import {safeImageUrl,cameraImageLinks} from './camera-images.js';
-import {publicCameraImageType} from './camera-export.js';
+import {isCarpentariaStill,publicCameraImageType} from './camera-export.js';
 import {signatureFromCanvas,sameNearbyPhoto} from './camera-similarity.js';
 const captureKeys=new Set(['imagecapturedat','imagecapturetime','photocapturedat','photocapturetime','phototakenat','imageexifdatetimeoriginal']);
 export function captureTime(props){for(const [key,value] of Object.entries(props||{}))if(captureKeys.has(key.toLowerCase().replace(/[^a-z0-9]/g,'')))return verifiedTime(value);return null;}
@@ -110,7 +110,7 @@ export async function retrievePhotos(cameras,{connection=null,signal,onProgress=
       let blob;
       try{
         const url=new URL(camera.url);if(connection?.sdk&&/(^|\.)arcgis\.com$/i.test(url.hostname))blob=(await connection.sdk.esriRequest(camera.url,{responseType:'blob',authMode:'no-prompt',timeout:20000,signal})).data;
-        else blob=await(await request(camera.url,{signal,timeout:20000})).blob();
+        else blob=await(await request(camera.url,{signal,timeout:20000,retryBadGateway:isCarpentariaStill(camera.url)})).blob();
       }catch(error){
         checkAbort(signal);
         failure=error.name==='AbortError'||error.name==='TimeoutError'?'timeout':['TypeError','SecurityError','NetworkError'].includes(error.name)?'network':'source';
