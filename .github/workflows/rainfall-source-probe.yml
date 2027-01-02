@@ -10,57 +10,68 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Probe public sources (metadata only)
+      - name: Check newest rainfall files and bulletin structure (metadata only)
         shell: bash
         run: |
-          python - <<'PY'
-          import ftplib, urllib.request, urllib.parse, json, re, io, csv, gzip, zipfile, datetime, concurrent.futures
-          base='https://hosting.wsapi.cloud.bom.gov.au/arcgis/rest/services/flood/National_Flood_Gauge_Network/FeatureServer/4'
-          def get(url):
-              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Rainfall-source-feasibility-test/1.0'}),timeout=20) as r:
-                  return r.read(8_000_000),r.status
-          def arcgis():
-              try:
-                  data,_=get(base+'?f=json'); m=json.loads(data)
-                  print('ArcGIS fields:',[(f['name'],f.get('alias')) for f in m['fields']])
-                  q=urllib.parse.urlencode({'where':'1=1','geometry':'137.7,-29.3,154.2,-9','geometryType':'esriGeometryEnvelope','inSR':4326,'returnCountOnly':'true','f':'json'})
-                  data,_=get(base+'/query?'+q); print('ArcGIS Queensland bounding-box count:',json.loads(data))
-              except Exception as e: print('ArcGIS failure:',type(e).__name__,str(e))
+          python -u - <<'PY'
+          import ftplib,urllib.request,urllib.parse,json,re,io,csv,datetime,collections,concurrent.futures,html.parser
+          now=datetime.datetime.now(datetime.timezone.utc)
+          class Tables(html.parser.HTMLParser):
+              def __init__(self):
+                  super().__init__();self.tables=[];self.table=None;self.row=None;self.cell=None;self.depth=0
+              def handle_starttag(self,t,a):
+                  if t=='table':
+                      self.depth+=1
+                      if self.depth==1:self.table=[]
+                  elif t=='tr' and self.depth==1:self.row=[]
+                  elif t in ('td','th') and self.depth==1 and self.row is not None:self.cell=['',dict(a)]
+                  elif t=='a' and self.cell is not None:
+                      self.cell[1]['href']=dict(a).get('href','')
+              def handle_data(self,d):
+                  if self.cell is not None:self.cell[0]+=d
+              def handle_endtag(self,t):
+                  if t in ('td','th') and self.cell is not None:self.row.append(self.cell);self.cell=None
+                  elif t=='tr' and self.row is not None:self.table.append(self.row);self.row=None
+                  elif t=='table':
+                      if self.depth==1 and self.table is not None:self.tables.append(self.table);self.table=None
+                      self.depth=max(0,self.depth-1)
+          def get(url,ua='Mozilla/5.0'):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':ua,'Accept':'*/*'}),timeout=15) as r:return r.read(8_000_000)
           def bulletins():
               for code in ['IDQ60336','IDQ60360']:
-                  for url in ['https://www.bom.gov.au/cgi-bin/wrap_fwo.pl?'+code+'.html','https://www.bom.gov.au/fwo/'+code+'.html']:
-                      try:
-                          data,status=get(url); t=data.decode('utf-8','replace')
-                          print('Bulletin',code,'status',status,'bytes',len(data),'not available',bool(re.search('product.{0,80}not available',t,re.I)),'table count',len(re.findall(r'<table\b',t,re.I)),'pre count',len(re.findall(r'<pre\b',t,re.I)))
-                      except Exception as e: print('Bulletin',code,type(e).__name__,str(e))
+                  try:
+                      t=get('https://www.bom.gov.au/fwo/'+code+'.html').decode('utf-8','replace')
+                      p=Tables();p.feed(t)
+                      for rows in p.tables:
+                          if not rows:continue
+                          print('Bulletin',code,'rows',len(rows),'first row headings',[re.sub(r'\s+',' ',x[0]).strip()[:100] for x in rows[0]],'station link count',sum(bool(c[1].get('href')) for r in rows[1:] for c in r),'subsequent column counts',dict(collections.Counter(len(r) for r in rows[1:])))
+                  except Exception as e:print('Bulletin error',code,type(e).__name__,str(e))
+          def catalogue():
+              base='https://hosting.wsapi.cloud.bom.gov.au/arcgis/rest/services/flood/National_Flood_Gauge_Network/FeatureServer/4'
+              for url in [base+'?f=pjson',base+'/query?'+urllib.parse.urlencode({'where':'1=1','returnCountOnly':'true','f':'json'})]:
+                  try:
+                      d=json.loads(get(url));print('Catalogue response',d.get('count'),[(x['name'],x.get('alias')) for x in d.get('fields',[])],d.get('error',{}).get('code'))
+                  except Exception as e:print('Catalogue error',type(e).__name__,str(e))
           def ftp_probe():
               try:
-                  with ftplib.FTP('ftp.bom.gov.au',timeout=30) as ftp:
-                      ftp.login(); ftp.cwd('/anon/gen/fwo'); names=ftp.nlst()
-                      matches=[n for n in names if re.search(r'\.hcs(?:\.gz|\.zip)?$|659\d\d',n,re.I)]
-                      print('FTP listing count:',len(names),'HCS candidates:',len(matches),'names:',matches[:100])
-                      qld=[n for n in matches if re.search(r'IDQ',n,re.I)]
-                      candidates=(qld or matches)[:8]
-                      for n in candidates:
-                          try:
-                              if (ftp.size(n) or 0)>20_000_000: print('Skip oversized:',n);continue
-                          except Exception: pass
-                          try:
-                              buf=io.BytesIO();ftp.retrbinary('RETR '+n,buf.write); raw=buf.getvalue()
-                              if raw[:2]==b'\x1f\x8b':raw=gzip.decompress(raw)
-                              if raw[:2]==b'PK':
-                                  with zipfile.ZipFile(io.BytesIO(raw)) as z:raw=z.read(z.namelist()[0])
-                              lines=raw.decode('utf-8-sig','replace').splitlines()
-                              header=[x for x in lines if x.startswith('#')]
-                              rows=[r for r in csv.reader(x for x in lines if x.strip() and not x.startswith('#')) if len(r)>=8]
-                              rain=[r for r in rows if r[1].strip()=='RN']
-                              stamps=[]
-                              for r in rain:
-                                  try: stamps.append(datetime.datetime.fromisoformat(r[5].strip().replace('z','+00:00').replace('Z','+00:00')))
-                                  except ValueError: pass
-                              print('HCS',n,'bytes',len(raw),'header recognized',any('BOM-HCS' in x for x in header),'rows',len(rows),'rain rows',len(rain),'rain stations',len(set(r[4] for r in rain)),'sensor types',sorted(set(r[2] for r in rain)),'latest timestamp age minutes',round((datetime.datetime.now(datetime.timezone.utc)-max(stamps)).total_seconds()/60,1) if stamps else None)
-                          except Exception as e: print('HCS file failure:',n,type(e).__name__,str(e))
-              except Exception as e: print('FTP failure:',type(e).__name__,str(e))
+                  with ftplib.FTP('ftp.bom.gov.au',timeout=25) as f:
+                      f.login();f.cwd('/anon/gen/fwo');names=f.nlst()
+                      groups=collections.defaultdict(list)
+                      for n in names:
+                          m=re.fullmatch(r'(IDQ659\d\d)_(\d{14})\.hcs',n)
+                          if m:groups[m[1]].append(n)
+                      for code,files in sorted(groups.items()):
+                          n=max(files);buf=io.BytesIO();f.retrbinary('RETR '+n,buf.write);s=buf.getvalue().decode('utf-8-sig','replace').splitlines()
+                          h=[x for x in s if x.startswith('#')]
+                          rows=[r for r in csv.reader(x for x in s if x.strip() and not x.startswith('#')) if len(r)>=8]
+                          rain=[r for r in rows if r[1].strip()=='RN']
+                          times=[]
+                          for r in rain:
+                              try:times.append(datetime.datetime.fromisoformat(r[5].strip().replace('z','+00:00').replace('Z','+00:00')))
+                              except ValueError:pass
+                          print('Product',code,'files',len(files),'latest filename',n,'rain rows',len(rain),'stations',len(set(r[4] for r in rain)),'types',dict(collections.Counter(r[2] for r in rain)),'ID types',dict(collections.Counter(r[3] for r in rain)),'units',dict(collections.Counter(r[7] for r in rain)),'type parameters',dict(collections.Counter(tuple(r[8:10]) for r in rain).most_common(10)),'oldest/newest observation age minutes',[round((now-t).total_seconds()/60,1) for t in (min(times),max(times))] if times else None)
+                          print('Header keys',[x.split(':',2)[:2] for x in h[:20]])
+              except Exception as e:print('FTP error',type(e).__name__,str(e))
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as p:
-              list(p.map(lambda fn:fn(),[arcgis,bulletins,ftp_probe]))
+              list(p.map(lambda fn:fn(),[catalogue,bulletins,ftp_probe]))
           PY
