@@ -67,7 +67,29 @@ test('Sightmaster fallback accepts only unsigned HTTPS latest-image URLs with a 
   ])assert.equal(publicCameraImageType(bad),null,bad);
 });
 
-for(const [name,address] of [['Salt Gully Crossing',saltGully],['Warrill Creek',warrillCreek]]){
+const carpentaria='https://akcl5hth66.execute-api.ap-southeast-2.amazonaws.com/dev/latest/carpentaria?placeName=';
+test('Carpentaria allows one place name on the exact public still endpoint and keeps its original encoding',()=>{
+  for(const place of ['Jenny+Lind','Jenny%20Lind','Caudaroy','Little+Bynoe','Flinders+River','Walkers+Creek+1','Walkers+Creek+2']){
+    const address=carpentaria+place;
+    const {width,height,webMap}=cameraPrintMap(address,1280,720);
+    assert.deepEqual([width,height],[1000,563]);
+    const symbol=webMap.operationalLayers[0].featureCollection.layers[0].layerDefinition.drawingInfo.renderer.symbol;
+    assert.equal(symbol.url,address);
+    assert.equal(symbol.contentType,'image/jpeg');
+  }
+  const good=carpentaria+'Jenny+Lind';
+  for(const bad of [
+    carpentaria,carpentaria+'%20',good+'&token=bad',good+'&placeName=Two',good+'#fragment',
+    good.replace('https:','http:'),good.replace('https://','https://user:pass@'),
+    good.replace('akcl5hth66','anotherapi'),good.replace('.com/','.com.example/'),
+    good.replace('.com/','.com:8080/'),good.replace('latest','history'),good.replace('carpentaria','other'),
+    good.replace('placeName','url'),good+'%26token%3Dx',good+'%2Fextra',good+'%252Fextra',
+    carpentaria+'https://example.org',carpentaria+'../other',good+'?extra',good+'&'
+  ])assert.equal(publicCameraImageType(bad),null,bad);
+});
+
+for(const [name,address] of [['Salt Gully Crossing',saltGully],['Warrill Creek',warrillCreek],
+  ['Jenny Lind Creek',carpentaria+'Jenny+Lind'],['Corduroy Creek',carpentaria+'Caudaroy']]){
   test(name+' survives a browser fetch failure but an explicit refusal stays excluded',async t=>{
     const old=globalThis.fetch;t.after(()=>{globalThis.fetch=old;});
     const s=service(),connection={cameraImage:(url,signal)=>renderCameraPrintImage({
