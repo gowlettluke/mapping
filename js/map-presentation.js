@@ -35,10 +35,6 @@ function strokeFeatures(ctx,collection,project,colour,width){ctx.strokeStyle=col
 export function drawMapBase(ctx,snapshot,width,height){
   const context=snapshot.context||{},project=transform(snapshot.extent,width,height);ctx.drawImage(snapshot.background,0,0,width,height);
   ctx.fillStyle='rgba(255,255,255,.22)';ctx.fillRect(0,0,width,height);
-  // Offshore administrative boundaries are legal areas, not coastal features.
-  // Clip their presentation to verified land polygons; analysis is untouched.
-  const land=[...(context.locator?.features||[]),...(context.islands?.features||[])];
-  if(land.length){ctx.save();ctx.beginPath();for(const f of land)path(ctx,f.geometry,project);ctx.clip();strokeFeatures(ctx,snapshot.lgas,project,'rgba(94,109,120,.30)',.7);ctx.restore();}
   strokeFeatures(ctx,context.coastline,project,'#647580',.9);strokeFeatures(ctx,context.border,project,'#647580',1.2);
 }
 export function drawRivers(ctx,snapshot,width,height){ctx.save();strokeFeatures(ctx,snapshot.context?.rivers,transform(snapshot.extent,width,height),'rgba(48,128,165,.65)',1.2);ctx.restore();}

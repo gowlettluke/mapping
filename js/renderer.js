@@ -1,5 +1,6 @@
+import {drawLgaBoundaries,drawLgaNames,strokeLgaBoundary} from './lga-map.js';
 import {CONFIG} from '../config.js';
-import {mercator,projectedBounds,transform,path,bounds,contains,scaleBar,WORLD,lonLat} from './geometry.js';
+import {projectedBounds,transform,path,bounds,scaleBar,WORLD} from './geometry.js';
 import {canvas,request,imageFromBlob,pooled,canvasBlob,checkAbort,aest} from './utils.js';
 import {outlineCanvas,maskContains} from './raster.js';
 import {markerPositions} from './cameras.js';
@@ -24,11 +25,6 @@ export async function basemap(extent,width,height,signal){
   return {canvas:c,failed,total:tiles.length};
 }
 function features(ctx,collection,project,{stroke='#666',fill=null,width=1}={}){ctx.strokeStyle=stroke;ctx.fillStyle=fill||'transparent';ctx.lineWidth=width;for(const f of collection?.features||[]){ctx.beginPath();path(ctx,f.geometry,project);if(fill)ctx.fill('evenodd');if(stroke)ctx.stroke();}}
-function labels(ctx,collection,project,width,height){ctx.font='bold 14px Arial';ctx.textAlign='center';ctx.lineWidth=3;const occupied=[];
-  for(const f of collection?.features||[]){const b=bounds(f.geometry);if(!b)continue;const point=[(b[0]+b[2])/2,(b[1]+b[3])/2];if(!contains(point,f.geometry))continue;const [x,y]=project(point);if(x<50||x>width-50||y<25||y>height-25||occupied.some(p=>Math.abs(p[0]-x)<150&&Math.abs(p[1]-y)<28))continue;
-    const name=f.properties?.lga||f.properties?.name;if(!name)continue;occupied.push([x,y]);ctx.strokeStyle='rgba(255,255,255,.85)';ctx.strokeText(name,x,y);ctx.fillStyle='#4b555b';ctx.fillText(name,x,y);
-  }ctx.textAlign='left';
-}
 export function annotations(ctx,extent,width,height,locator){
   const bar=scaleBar(extent,width);ctx.save();ctx.fillStyle='rgba(255,255,255,.94)';ctx.fillRect(12,height-57,Math.max(150,bar.pixels+28),45);ctx.strokeStyle='#273842';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(24,height-27);ctx.lineTo(24+bar.pixels,height-27);ctx.moveTo(24,height-32);ctx.lineTo(24,height-22);ctx.moveTo(24+bar.pixels,height-32);ctx.lineTo(24+bar.pixels,height-22);ctx.stroke();ctx.font='12px Arial';ctx.fillStyle='#273842';ctx.fillText('0',24,height-37);ctx.fillText(bar.km+' km',24+bar.pixels-30,height-37);
   if(locator?.features?.length){const x=width-153,y=12,w=141,h=182,box=projectedBounds(CONFIG.rendering.qld),p=transform(box,w-16,h-33);ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle='rgba(255,255,255,.96)';ctx.fillRect(x,y,w,h);ctx.fillStyle='#263842';ctx.fillText('Queensland',x+8,y+17);ctx.translate(x+8,y+25);features(ctx,locator,p,{fill:'#dce5e8',stroke:null});
@@ -50,18 +46,27 @@ function outageLabels(ctx,entries,extent,width,height,locator,floodBoxes=[]){
   labels.forEach((label,i)=>{const [x,y]=label.anchor;
     // On a completely full map retain the count at its anchor rather than dropping it.
     const box=positions[i]||{x:Math.max(8,Math.min(width-label.width-8,x+12)),y:Math.max(8,Math.min(height-label.height-8,y-label.height/2)),width:label.width,height:label.height};
+    positions[i]=box;
     ctx.fillStyle='#fff';ctx.fillRect(box.x,box.y,box.width,box.height);ctx.strokeStyle='#50306b';ctx.lineWidth=1;ctx.strokeRect(box.x+.5,box.y+.5,box.width-1,box.height-1);ctx.fillStyle='#432052';ctx.fillText(label.text,box.x+box.width/2,box.y+box.height/2);
-  });ctx.restore();
+  });ctx.restore();return positions;
 }
-function legend(ctx,width,y,radar,labelMinimum,floodKind){ctx.fillStyle='#333';ctx.font='12px Arial';if(floodKind)ctx.fillText(floodKind,16,y+24);else{ctx.fillText('Warning extent',46,y+24);ctx.fillStyle='#ffe26a';ctx.fillRect(16,y+13,24,14);ctx.strokeStyle='#935b14';ctx.strokeRect(16,y+13,24,14);}ctx.strokeStyle='#50595f';ctx.beginPath();ctx.moveTo(260,y+20);ctx.lineTo(295,y+20);ctx.stroke();ctx.fillStyle='#333';ctx.fillText('Coast / state border',304,y+24);ctx.strokeStyle='#8c949a';ctx.beginPath();ctx.moveTo(520,y+20);ctx.lineTo(555,y+20);ctx.stroke();ctx.fillText('LGA boundary',564,y+24);
+function legend(ctx,width,y,radar,labelMinimum,floodKind){ctx.fillStyle='#333';ctx.font='12px Arial';if(floodKind)ctx.fillText(floodKind,16,y+24);else{ctx.fillText('Warning extent',46,y+24);ctx.fillStyle='#ffe26a';ctx.fillRect(16,y+13,24,14);ctx.strokeStyle='#935b14';ctx.strokeRect(16,y+13,24,14);}ctx.strokeStyle='#50595f';ctx.beginPath();ctx.moveTo(260,y+20);ctx.lineTo(295,y+20);ctx.stroke();ctx.fillStyle='#333';ctx.fillText('Coast / state border',304,y+24);ctx.beginPath();ctx.moveTo(520,y+20);ctx.lineTo(555,y+20);strokeLgaBoundary(ctx);ctx.fillText('LGA boundary',564,y+24);
   if(radar){ctx.font='bold 11px Arial';ctx.fillText('Radar rain rate (mm/h)',16,y+54);const start=190,cell=(width-start-16)/RADAR.length;for(let i=0;i<RADAR.length;i++){ctx.fillStyle=RADAR[i][1];ctx.fillRect(start+i*cell,y+39,cell+1,15);ctx.fillStyle='#555';ctx.font='9px Arial';ctx.textAlign='center';ctx.fillText(RADAR[i][0],start+(i+.5)*cell,y+68);}ctx.textAlign='left';}
   else {ctx.font='12px Arial';ctx.fillText('Unplanned outages (customers)',16,y+54);const start=16+ctx.measureText('Unplanned outages (customers)').width+18,positions=Array.from({length:5},(_,i)=>start+i*125);
     [...OUTAGE_BANDS,UNKNOWN_OUTAGE].forEach((band,i)=>{const x=positions[i];ctx.fillStyle=band.fill;ctx.fillRect(x,y+41,22,15);ctx.strokeStyle=band.stroke;ctx.lineWidth=1;ctx.strokeRect(x,y+41,22,15);ctx.fillStyle='#333';ctx.fillText(band.label,x+29,y+54);});
     ctx.strokeStyle=ROAD_STYLES.closed.colour;ctx.lineWidth=ROAD_STYLES.closed.width;ctx.beginPath();ctx.moveTo(16,y+83);ctx.lineTo(51,y+83);ctx.stroke();ctx.fillStyle='#333';ctx.fillText('Road closed',60,y+87);ctx.strokeStyle=ROAD_STYLES.restricted.colour;ctx.lineWidth=ROAD_STYLES.restricted.width;ctx.setLineDash(ROAD_STYLES.restricted.dash);ctx.beginPath();ctx.moveTo(240,y+83);ctx.lineTo(275,y+83);ctx.stroke();ctx.setLineDash([]);ctx.fillText('Road restricted / conditional access',284,y+87);ctx.fillStyle='#58636c';ctx.fillText(labelMinimum?'Number labels: '+labelMinimum.toLocaleString('en-AU')+'+ customers per outage':'Number labels: all reported counts',650,y+87);
   }
 }
+// The same pixels that mark the selected notice also exclude LGA text.
+export function drawFocusOverlay(ctx,snapshot,width,height){
+  if(!snapshot.active||!snapshot.floodNotice?.scopeGeometries?.length)return null;
+  const layer=canvas(width,height);
+  if(!drawWarningFocus(layer.getContext('2d'),snapshot,width,height))return null;
+  ctx.drawImage(layer,0,0);
+  return layer;
+}
 export function composeProducts(snapshot,{only}={}){
-  const {extent,background,warning,radar,tracking=null,mask,lgas,context,outages,roads,profile,active,generated,scopeLabel='',demo=false,outageLabelMinimum,floodDisplay=null,floodNotice=null}=snapshot;
+  const {extent,background,warning,radar,tracking=null,mask,context,outages,roads,profile,active,generated,scopeLabel='',demo=false,outageLabelMinimum,floodDisplay=null,floodNotice=null}=snapshot;
   const width=warning.width,height=warning.height,p=transform(extent,width,height),flood=profile==='flooding',outline=flood?canvas(width,height):outlineCanvas(mask),probe=canvas(width,1).getContext('2d'),labelMinimum=normaliseLabelMinimum(outageLabelMinimum);probe.font='11px Arial';
   const floodKind=flood?(floodDisplay?.kind||'Flood Warning'):null,floodLegend=active&&flood?floodLegendLayout(floodDisplay?.legend,width,floodKind):{height:0};
   const footerFor=withRadar=>flood?mapFooter(probe,snapshot,width,{radar:withRadar}):['Generated '+aest(generated),demo?'Sources: synthetic test fixtures - not operational observations.':'Sources: Bureau of Meteorology warning/radar via authenticated ArcGIS; Queensland Government boundaries; Queensland power outage feed; QLDTraffic.',demo?'Background: synthetic demo geometry.':context.basemapUnavailable?'Background: Queensland boundary context.':'Basemap: '+(context.credits?.copyrightText||CREDIT_FALLBACK)];
@@ -73,23 +78,37 @@ export function composeProducts(snapshot,{only}={}){
     else{ctx.font='bold 25px Arial';ctx.fillStyle='#17222c';ctx.fillText((active?'Queensland '+CONFIG.profiles[profile].label+' Warning':'Queensland Statewide')+' + '+(withRadar?'Radar':'Infrastructure Impacts'),16,29);ctx.font='13px Arial';ctx.fillStyle='#58636c';ctx.fillText(scopeLabel||(active?'Current warning extent with regional context':'No active warning detected in Queensland'),16,53);}
     ctx.save();ctx.translate(0,top);ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();
     if(flood){drawMapBase(ctx,snapshot,width,height);drawWarningAreas(ctx,snapshot,width,height);drawRivers(ctx,snapshot,width,height);}
-    else{ctx.drawImage(background,0,0,width,height);features(ctx,lgas,p,{stroke:'rgba(100,108,114,.48)',width:1});features(ctx,context.coastline,p,{stroke:'#4a555c',width:1.2});features(ctx,context.border,p,{stroke:'#34424b',width:1.8});if(active&&(extent[2]-extent[0])<900000)labels(ctx,lgas,p,width,height);ctx.drawImage(warning,0,0);}
-    if(withRadar&&radar){ctx.imageSmoothingEnabled=false;ctx.drawImage(radar,0,0,width,height);ctx.imageSmoothingEnabled=true;}if(withRadar&&tracking)ctx.drawImage(tracking,0,0,width,height);
+    else{ctx.drawImage(background,0,0,width,height);features(ctx,context.coastline,p,{stroke:'#4a555c',width:1.2});features(ctx,context.border,p,{stroke:'#34424b',width:1.8});ctx.drawImage(warning,0,0);}
+    if(withRadar&&radar){ctx.imageSmoothingEnabled=false;ctx.drawImage(radar,0,0,width,height);ctx.imageSmoothingEnabled=true;}
+    drawLgaBoundaries(ctx,snapshot,width,height);
+    if(withRadar&&tracking)ctx.drawImage(tracking,0,0,width,height);
     if(withRadar&&!flood)ctx.drawImage(outline,0,0);
-    let counts=[];
-    if(!withRadar){const infrastructure=flood?canvas(width,height):null,ic=infrastructure?infrastructure.getContext('2d'):ctx;
+    const counts=[],obstacles=withRadar?[tracking]:[];
+    if(!withRadar){
+      // Reuse the transparent impact layer to keep names off roads and outages.
+      const infrastructure=(flood||snapshot.lgas?.features?.length)?canvas(width,height):null;
+      const ic=infrastructure?infrastructure.getContext('2d'):ctx;
       for(const f of outages?.features||[]){const prop=f.properties||{};if(String(prop.outage_type).toLowerCase()!=='unplanned'||!f.geometry)continue;const count=customers(prop),appearance=outageAppearance(count),polygon=['Polygon','MultiPolygon'].includes(f.geometry.type);ic.beginPath();path(ic,f.geometry,p);ic.fillStyle=appearance.fill;ic.strokeStyle=appearance.stroke;ic.lineWidth=appearance.lineWidth;if(polygon){ic.fill('evenodd');ic.stroke();}
         const b=bounds(f.geometry);if(!b)continue;const point=[(b[0]+b[2])/2,(b[1]+b[3])/2],pos=p(point);if(!polygon){ic.fillStyle=appearance.pointFill;ic.beginPath();ic.arc(...pos,appearance.radius,0,Math.PI*2);ic.fill();ic.stroke();}
         if(count!==null&&count>=labelMinimum&&pos[0]>=0&&pos[0]<=width&&pos[1]>=0&&pos[1]<=height&&(!flood||!active||maskContains(mask,point)))counts.push({anchor:pos,text:count.toLocaleString('en-AU')});
       }
       drawRoads(ic,roads,p);
-      if(infrastructure)drawContextImage(ctx,snapshot,infrastructure,width,height);
+      if(infrastructure){
+        obstacles.push(infrastructure);
+        drawContextImage(ctx,snapshot,infrastructure,width,height);
+      }
       if(!flood)ctx.drawImage(outline,0,0);
     }
-    if(flood)drawWarningFocus(ctx,snapshot,width,height);
+    if(flood)obstacles.push(drawFocusOverlay(ctx,snapshot,width,height));
     if(flood&&floodDisplay?.labels)drawContextImage(ctx,snapshot,floodDisplay.labels,width,height,.6);
     const townBoxes=flood?drawPlaces(ctx,snapshot,width,height,{reserved:[...mapReservations(width,height,context.locator),...(floodDisplay?.labelBoxes||[])]}):[];
-    if(!withRadar)outageLabels(ctx,counts,extent,width,height,context.locator,[...(flood?floodDisplay?.labelBoxes||[]:[]),...townBoxes]);
+    const reserved=[...(floodDisplay?.labelBoxes||[]),...townBoxes];
+    if(!withRadar){
+      reserved.push(...outageLabels(ctx,counts,extent,width,height,context.locator,reserved));
+    }
+    if(!flood)obstacles.push(outline);
+    if(demo)reserved.push({x:width/2-210,y:12,width:420,height:44});
+    drawLgaNames(ctx,snapshot,width,height,[...mapReservations(width,height,context.locator),...reserved],obstacles);
     annotations(ctx,extent,width,height,context.locator);if(demo){ctx.font='bold 30px Arial';ctx.fillStyle='rgba(145,25,35,.8)';ctx.textAlign='center';ctx.fillText('DEMO - SYNTHETIC DATA',width/2,48);ctx.textAlign='left';}ctx.strokeStyle='#9aa9b3';ctx.lineWidth=1;ctx.strokeRect(.5,.5,width-1,height-1);ctx.restore();
     if(floodLegend.height)drawFloodLegend(ctx,floodDisplay?.legend,width,top+height,floodKind);
     const legendY=top+height+floodLegend.height;legend(ctx,width,legendY,withRadar,labelMinimum,floodKind);
@@ -101,10 +120,22 @@ export function composeProducts(snapshot,{only}={}){
 export async function exportProducts(products){return {radar:await canvasBlob(products.radar),infrastructure:await canvasBlob(products.infrastructure)};}
 export function cameraMap(snapshot,cameras,width=1450,height=Math.round(width*(snapshot.extent[3]-snapshot.extent[1])/(snapshot.extent[2]-snapshot.extent[0]))){const c=canvas(width,height),ctx=c.getContext('2d'),flood=snapshot.profile==='flooding';ctx.save();ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();
   if(flood){drawMapBase(ctx,snapshot,width,height);drawWarningAreas(ctx,snapshot,width,height);drawRivers(ctx,snapshot,width,height);}else{ctx.drawImage(snapshot.background,0,0,width,height);ctx.globalAlpha=.8;ctx.drawImage(snapshot.warning,0,0,width,height);ctx.globalAlpha=1;}
+  drawLgaBoundaries(ctx,snapshot,width,height);
   if(snapshot.floodDisplay?.labels)drawContextImage(ctx,snapshot,snapshot.floodDisplay.labels,width,height,.6);
-  if(drawWarningFocus(ctx,snapshot,width,height)){ctx.fillStyle='rgba(255,255,255,.95)';ctx.fillRect(12,12,220,32);warningFocusLegend(ctx,23,28,snapshot.floodDisplay?.kind);}
+  const focus=drawFocusOverlay(ctx,snapshot,width,height);
+  if(focus){ctx.fillStyle='rgba(255,255,255,.95)';ctx.fillRect(12,12,220,32);warningFocusLegend(ctx,23,28,snapshot.floodDisplay?.kind);}
   const p=transform(snapshot.extent,width,height),positions=markerPositions(cameras.map(c=>p(c.point)),width,height);
-  if(flood){const sx=width/snapshot.warning.width,sy=height/snapshot.warning.height,labelBoxes=(snapshot.floodDisplay?.labelBoxes||[]).map(b=>({x:b.x*sx,y:b.y*sy,width:b.width*sx,height:b.height*sy}));drawPlaces(ctx,snapshot,width,height,{reserved:[...mapReservations(width,height,snapshot.context?.locator),...labelBoxes,...positions.map(([x,y])=>({x:x-16,y:y-16,width:32,height:32})),{x:12,y:12,width:220,height:32}]});}
+  const sx=width/snapshot.warning.width,sy=height/snapshot.warning.height;
+  const reserved=[
+    ...mapReservations(width,height,snapshot.context?.locator),
+    ...(snapshot.floodDisplay?.labelBoxes||[]).map(b=>({x:b.x*sx,y:b.y*sy,width:b.width*sx,height:b.height*sy})),
+    ...positions.map(([x,y])=>({x:x-16,y:y-16,width:32,height:32}))
+  ];
+  if(flood){
+    reserved.push({x:12,y:12,width:220,height:32});
+    reserved.push(...drawPlaces(ctx,snapshot,width,height,{reserved}));
+  }
+  drawLgaNames(ctx,snapshot,width,height,reserved,[focus]);
   ctx.font='bold 16px Arial';ctx.textAlign='center';
   cameras.forEach((camera,i)=>{const [ax,ay]=p(camera.point),[x,y]=positions[i];ctx.strokeStyle='#6a7b86';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(x,y);ctx.stroke();ctx.beginPath();ctx.arc(x,y,13,0,Math.PI*2);ctx.fillStyle='#1c4c72';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff';ctx.fillText(String(i+1),x,y+5);camera.marker={x,y};});
   ctx.textAlign='left';annotations(ctx,snapshot.extent,width,height,snapshot.context.locator);ctx.restore();return c;

@@ -1,3 +1,4 @@
+import {drawLgaBoundaries,labelSpace} from '../js/lga-map.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boundarySegments,drawMapBase,drawPlaces,drawRoads,mapHeading,drawMapHeading,MAP_TOP,ROAD_STYLES} from '../js/map-presentation.js';
@@ -22,7 +23,11 @@ test('BoM warning-area key and reported gauge status remain separate meanings',(
 });
 test('land context clips LGA strokes before they are drawn and leaves coastline independent',()=>{
   const {ctx,events}=drawing(),land=collection([{geometry:polygon(150,-28,152,-24)}]),snapshot={extent,background:{},lgas:collection([{geometry:polygon(150,-28,154,-24)}]),context:{locator:land,coastline:collection([{geometry:{type:'LineString',coordinates:[[152,-28],[152,-24]]}}])}};
-  drawMapBase(ctx,snapshot,1000,800);assert.ok(events.indexOf('clip')<events.indexOf('stroke'));
+  drawMapBase(ctx,snapshot,1000,800);
+  assert.deepEqual(events,['stroke'],'coast remains independent');
+  events.length=0;
+  drawLgaBoundaries(ctx,snapshot,1000,800);
+  assert.deepEqual(events,['clip','stroke','stroke'],'land clip before the light casing and dark line');
 });
 test('town names above warning fill reserve space for gauge references',()=>{
   const {ctx,text}=drawing(),snapshot={extent,context:{places:collection([{geometry:{type:'Point',coordinates:[152,-26]},properties:{place_name:'Synthetic town'}},{geometry:{type:'Point',coordinates:[152,-26]},properties:{place_name:'Synthetic town'}}])}},boxes=drawPlaces(ctx,snapshot,1000,800);
@@ -42,4 +47,33 @@ test('geographic headings distinguish map generation from observation time',()=>
 test('major-channel loading selects names from the warning and escapes source apostrophes',async()=>{
   let query;await majorRivers([141,-27,147,-21],"Flood Warning — Barcoo River / Thomson River / O'Brien Creek",null,{read:async()=>({features:['Barcoo River','Thomson River','Thomsonia Creek','Tiny Creek',"O'Brien Creek"].map(name=>({attributes:{name}}))}),query:async(url,options)=>{query=options;return collection([]);}});assert.equal(query.where,"hierarchy = 'Major' AND name IN ('Barcoo River','Thomson River','O''Brien Creek')");assert.ok(query.simplify>0);
   await assert.rejects(majorRivers([141,-27,147,-21],'Barcoo River',null,{read:async()=>({features:[],exceededTransferLimit:true})}),/incomplete/);
+});
+
+function space(rows,w,h){
+  const pixels=new Uint8ClampedArray(rows.length*rows[0].length*4);
+  [...rows.join('')].forEach((c,i)=>{pixels[i*4+3]=c==='.'?255:0;});
+  return labelSpace(pixels,rows[0].length,rows.length,w,h);
+}
+test('LGA text fits inside one visible piece even with an unusable geographic centre',()=>{
+  const rows=['...##......','...##......','...##......','...##......'];
+  const box=space(rows,5,3);
+  assert.equal(box.x,8);
+  assert.equal(box.y,2);
+  assert.equal(space(rows,7,2),null,'do not bridge separate pieces');
+});
+test('LGA labels avoid reserved areas and disappear if the full name cannot fit',()=>{
+  const rows=['..........','...####...','...####...','..........','..........'];
+  assert.equal(space(rows,6,3),null);
+  const box=space(rows,6,2);
+  assert.deepEqual([box.x,box.y],[5,4]);
+  assert.deepEqual(space(rows,6,2),box,'repeatable across exports');
+});
+test('shared LGA edges are stroked once per style, with no offscreen paths',()=>{
+  const {ctx,strokes}=drawing();
+  const lgas=collection([polygon(150,-28,152,-24),polygon(152,-28,154,-24),polygon(140,-28,142,-24)].map(geometry=>({geometry})));
+  drawLgaBoundaries(ctx,{extent,lgas},1000,800);
+  assert.equal(strokes.length,2);
+  assert.ok(strokes[0].width>strokes[1].width);
+  assert.equal(strokes[1].segments.length,8);
+  assert.ok(strokes[1].width<ROAD_STYLES.closed.width);
 });
